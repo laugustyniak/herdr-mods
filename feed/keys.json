@@ -1,0 +1,15 @@
+{
+  "global": {
+    "ctrl-alt-f": "mod.open:feed"
+  },
+  "mod:feed": {
+    "escape": "feed.escape",
+    "tab": "feed.group",
+    "ctrl-s": "feed.sort",
+    "alt-1": "feed.prio-1",
+    "alt-2": "feed.prio-2",
+    "alt-3": "feed.prio-3",
+    "alt-4": "feed.prio-4",
+    "alt-0": "feed.prio-auto"
+  }
+}
