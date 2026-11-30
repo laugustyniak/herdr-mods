@@ -3,7 +3,6 @@
     "ctrl-alt-f": "mod.open:feed"
   },
   "mod:feed": {
-    "escape": "feed.escape",
     "tab": "feed.group",
     "ctrl-s": "feed.sort",
     "alt-1": "feed.prio-1",

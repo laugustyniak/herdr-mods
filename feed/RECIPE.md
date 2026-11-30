@@ -58,5 +58,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has escape, tab, ctrl-s,
-  alt-0..4. Pick another opener if yours is taken.
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-0..4. Esc is not
+  bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
+  would be delivered to the next one. Pick another opener if yours is taken.

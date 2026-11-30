@@ -24,6 +24,11 @@ const MONO = "JetBrains Mono";
 const said = new Map();
 const repos = new Map();
 
+// One command loop for the module, not one per view: a loop cancelled with its view leaves its
+// nextCommand() waiter behind in the host, and the next command goes to that dead waiter.
+let current = null;
+let loop = null;
+
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
 
@@ -74,29 +79,39 @@ export default class Feed extends View {
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
 
-    // Cancelled with the popup, so a closed one neither polls nor takes the next one's commands.
+    // Cancelled with the popup, so a closed one doesn't keep polling.
     this.tasks = [];
     if (!checking()) {
       // The first round starts after the first draw, so it knows which rows are in view.
       this.tasks.push(cx.timer.after(50, (cx) => this.poll(cx)));
       this.tasks.push(cx.timer.every(POLL_MS, (cx) => this.poll(cx)));
     }
-    // Esc, tab and the rest come from keys.json (the app takes them before the popup).
-    this.tasks.push(cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        if (this.closed) return;
-        const sel = this.chosen();
-        if (c === "escape") this.dismiss();
-        else if (c === "group") this.grouped = !this.grouped;
-        else if (c === "sort") this.by = this.by === "prio" ? "recent" : "prio";
-        else if (c.startsWith("prio-") && sel) {
-          const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
-          setPrio([sel.address], p).catch(() => {}).then(() => this.refresh(sel.address)).then(() => cx.notify());
+    // Esc, tab and the rest come from keys.json (the app takes them before the popup); the open
+    // popup gets them, a closed one drops them.
+    this.cx = cx;
+    this.opened = Date.now();
+    current = this;
+    if (!loop || loop.is_done()) {
+      loop = cx.spawn(async () => {
+        for (;;) {
+          const c = await nextCommand();
+          // What was sent while nothing listened is delivered as a loop starts: not for this popup.
+          if (current && !current.closed && Date.now() - current.opened > 500) current.command(c);
         }
-        cx.notify();
-      }
-    }));
+      });
+    }
+  }
+
+  command(c) {
+    const sel = this.chosen();
+    if (c === "escape") this.dismiss("command");
+    else if (c === "group") this.grouped = !this.grouped;
+    else if (c === "sort") this.by = this.by === "prio" ? "recent" : "prio";
+    else if (c.startsWith("prio-") && sel) {
+      const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
+      setPrio([sel.address], p).catch(() => {}).then(() => this.refresh(sel.address)).then(() => this.cx.notify());
+    }
+    this.cx.notify();
   }
 
   chosen() {
@@ -109,9 +124,19 @@ export default class Feed extends View {
     if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
   }
 
-  dismiss() {
+  // The app closes the copy: the same cleanup, whichever way it was closed.
+  async close() {
+    this.end();
+  }
+
+  end() {
     this.closed = true;
+    if (current === this) current = null;
     for (const t of this.tasks) t.cancel();
+  }
+
+  dismiss(why = "key") {
+    this.end();
     this.closing = true;
     closeOverlay(props().overlay);
   }
@@ -226,6 +251,7 @@ export default class Feed extends View {
       branch: where.get(a.pane)?.branch ?? null,
       prio: prioOf(got),
       short: got.labels?.short ?? "",
+      title: got.title ?? "",
       reason: got.labels?.["prio.reason"] ?? "",
     };
     this.said.set(a.address, next);
@@ -240,6 +266,8 @@ export default class Feed extends View {
         status: a.status,
         space: a.space_name,
         tab: a.tab_name,
+        // The herdr-prio short name; for a tab nobody named ("3"), the session's own title.
+        name: s.short || (/^\d*$/.test(a.tab_name ?? "") ? (s.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "") : a.tab_name) || a.tab_name,
         repo: s.repo ?? a.space_name,
         branch: s.branch ?? null,
         text: s.text ?? "",
@@ -279,7 +307,7 @@ export default class Feed extends View {
         h_flex().gap(9).items_center().text_size(13)
           .child(div().flex_none().w(8).h(8).rounded_full().bg(tone))
           .child(div().flex_none().w(66).font_medium().text_color(tone).child(STATUS[r.status] ?? r.status))
-          .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.short || r.tab))
+          .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.name))
           .child(div().flex_1())
           .child(div().flex_none().text_size(12).text_color(o.dim).child(ago(r.since, now)))
           .when(r.prio != null, (el) =>
@@ -354,7 +382,7 @@ export default class Feed extends View {
       })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (k === "escape") return this.dismiss();
+        if (k === "escape") return this.dismiss("esc key");
         if (k === "down") this.step(1);
         else if (k === "up") this.step(-1);
         else return;
