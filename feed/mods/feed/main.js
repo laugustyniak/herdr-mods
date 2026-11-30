@@ -59,6 +59,8 @@ export default class Feed extends View {
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
       this.sel = null;
+      this.at = 0;
+      this.first = 0;
       cx.notify();
     });
     this.input.on("submit", () => this.go(this.chosen()));
@@ -125,10 +127,10 @@ export default class Feed extends View {
   async findRepo(machine, cwd) {
     const key = `${machine ?? ""}|${cwd}`;
     if (!cwd || this.repos.has(key)) return false;
-    this.repos.set(key, repoOf("", cwd));
     const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 }).catch(() => null);
-    if (r?.code !== 0) return false;
-    this.repos.set(key, repoOf(r.stdout, cwd));
+    // A failed lookup (machine away, timeout) is asked again next round; not being git is an answer.
+    if (!r) return false;
+    this.repos.set(key, r.code === 0 ? repoOf(r.stdout, cwd) : repoOf("", cwd));
     return true;
   }
 
@@ -159,7 +161,7 @@ export default class Feed extends View {
   poll(cx) {
     if (this.busy || this.closed) return;
     this.busy = true;
-    this.tasks.push(cx.spawn(async (cx) => {
+    cx.spawn(async (cx) => {
       try {
         const where = new Map(panes().map((p) => [p.pane, p]));
         let list = agents();
@@ -169,13 +171,14 @@ export default class Feed extends View {
         const near = new Set((this.shown ?? []).slice(Math.max(0, this.at - 4), this.at + 12).map((r) => r.address));
         list = [...list.filter((a) => near.has(a.address)), ...list.filter((a) => !near.has(a.address))];
         for (let i = 0; i < list.length; i += BATCH) {
+          if (this.closed) return;
           const done = await Promise.all(list.slice(i, i + BATCH).map((a) => this.within(cx, this.load(a, where))));
           if (done.includes(true)) cx.notify();
         }
       } finally {
         this.busy = false;
       }
-    }));
+    });
   }
 
   // One agent again now (after its priority was set), so the label shows without waiting for a round.
@@ -199,24 +202,25 @@ export default class Feed extends View {
     const machine = machineOf(a.address);
     const cwd = got.foreground?.cwd ?? got.cwd ?? "";
     const prev = this.said.get(a.address) ?? {};
-    let text = "", key = null, clipped = false;
+    let text = "", key = null, clipped = false, from = "transcript";
     const pid = got.foreground?.pid;
     if (pid && cwd && (a.app ?? got.status?.app) === "claude-code") {
       const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, prev.key ?? ""], { on: machine, timeout: 15000 }).catch(() => null);
       const [first, ...rest] = (r?.stdout ?? "").split("\n");
       if (r?.code === 0 && first) {
         key = first;
-        if (first === prev.key) [text, clipped] = [prev.text ?? "", true];
+        if (first === prev.key && prev.from === "transcript") [text, clipped] = [prev.text ?? "", true];
         else text = lastAssistantText(rest.join("\n"));
       }
     }
     // The transcript said nothing: Claude's status message, then the end of the screen.
-    if (!text) [text, clipped] = [got.status?.msg ?? "", false];
-    if (!text) text = screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout);
+    // Then the next round reads again (key null), to see a changed message.
+    if (!text) [text, clipped, from, key] = [got.status?.msg ?? "", false, "status", null];
+    if (!text) [text, from] = [screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout), "screen"];
     // Everything the list shows is worked out here, so drawing it is only formatting.
     const found = await this.findRepo(machine, cwd);
     const next = {
-      text: text && !clipped ? clipSentences(text, SENTENCES, MAX_CHARS) : text, key, since: got.status_ms, cwd, machine,
+      text: text && !clipped ? clipSentences(text, SENTENCES, MAX_CHARS) : text, key, from, since: got.status_ms, cwd, machine,
       repo: this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? repoOf("", cwd) : null),
       loaded: true,
       branch: where.get(a.pane)?.branch ?? null,
