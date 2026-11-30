@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -66,4 +66,13 @@ test("matches repo, space, tab, text, short", () => {
   const r = { repo: "herdr", space: "work", tab: "t1", text: "Fix the parser", short: "parser", branch: "main" };
   for (const f of ["HERD", "work", "t1", "parser", ""]) assert.ok(matches(r, f), f);
   assert.ok(!matches(r, "zzz"));
+});
+
+test("indexOf: the chosen address survives a reorder, a vanished one falls back to the nearest row", () => {
+  const a = [{ address: "t1" }, { address: "t2" }, { address: "t3" }];
+  assert.equal(indexOf(a, "t2", 1), 1);
+  assert.equal(indexOf([a[2], a[0], a[1]], "t2", 1), 2);
+  assert.equal(indexOf([a[0], a[2]], "t2", 1), 1);
+  assert.equal(indexOf([a[0]], "t2", 2), 0);
+  assert.equal(indexOf([], null, 0), 0);
 });

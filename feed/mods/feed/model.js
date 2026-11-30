@@ -91,3 +91,9 @@ export function matches(r, filter) {
   const f = (filter ?? "").trim().toLowerCase();
   return !f || [r.repo, r.space, r.tab, r.branch, r.text, r.short].join(" ").toLowerCase().includes(f);
 }
+
+// Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
+export function indexOf(rows, address, was = 0) {
+  const i = rows.findIndex((r) => r.address === address);
+  return i >= 0 ? i : Math.max(0, Math.min(was, rows.length - 1));
+}

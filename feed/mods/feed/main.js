@@ -8,12 +8,13 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking } from "herdr";
+import { agents, panes, run, exec, hc, theme, props, closeOverlay, nextCommand, checking } from "herdr";
 import { prioOf, prioColor, setPrio } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
+const LOAD_MS = 12000;
 const LIST_MAX = 640;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
@@ -40,6 +41,8 @@ done
 export default class Feed extends View {
   init(_props, cx) {
     this.filter = "";
+    // The chosen agent by address (rows move when a poll reorders them); at is its place in the list.
+    this.sel = null;
     this.at = 0;
     this.by = "prio";
     this.grouped = true;
@@ -52,10 +55,10 @@ export default class Feed extends View {
     this.input = InputState.new({ placeholder: "Type to filter…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
-      this.at = 0;
+      this.sel = null;
       cx.notify();
     });
-    this.input.on("submit", () => this.go(this.shown?.[this.at]));
+    this.input.on("submit", () => this.go(this.chosen()));
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
     this.input.on("focus", () => (this.closing = false));
     this.input.on("blur", (_e, cx) => {
@@ -66,28 +69,43 @@ export default class Feed extends View {
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
 
+    // Cancelled with the popup, so a closed one neither polls nor takes the next one's commands.
+    this.tasks = [];
     if (!checking()) {
       this.poll(cx);
-      cx.timer.every(POLL_MS, (cx) => this.poll(cx));
+      this.tasks.push(cx.timer.every(POLL_MS, (cx) => this.poll(cx)));
     }
     // Esc, tab and the rest come from keys.json (the app takes them before the popup).
-    cx.spawn(async (cx) => {
+    this.tasks.push(cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        const sel = this.shown?.[this.at];
+        if (this.closed) return;
+        const sel = this.chosen();
         if (c === "escape") this.dismiss();
         else if (c === "group") this.grouped = !this.grouped;
         else if (c === "sort") this.by = this.by === "prio" ? "recent" : "prio";
         else if (c.startsWith("prio-") && sel) {
           const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
-          setPrio([sel.address], p).then(() => cx.notify());
+          setPrio([sel.address], p).catch(() => {}).then(() => this.refresh(sel.address)).then(() => cx.notify());
         }
         cx.notify();
       }
-    });
+    }));
+  }
+
+  chosen() {
+    return this.shown?.find((r) => r.address === this.sel);
+  }
+
+  // Moves the choice by d rows from where it is now.
+  step(d) {
+    const n = this.shown.length;
+    if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
   }
 
   dismiss() {
+    this.closed = true;
+    for (const t of this.tasks) t.cancel();
     this.closing = true;
     closeOverlay(props().overlay);
   }
@@ -99,76 +117,100 @@ export default class Feed extends View {
   }
 
   // The repo of a folder on a machine: where its .git lives (a worktree's too), asked once.
-  repo(machine, cwd) {
+  // True when it was just found out.
+  async findRepo(machine, cwd) {
     const key = `${machine ?? ""}|${cwd}`;
-    if (!this.repos.has(key)) {
-      this.repos.set(key, repoOf("", cwd));
-      exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 })
-        .then((r) => r.code === 0 && this.repos.set(key, repoOf(r.stdout, cwd)))
-        .catch(() => {});
-    }
-    return this.repos.get(key);
+    if (!cwd || this.repos.has(key)) return false;
+    this.repos.set(key, repoOf("", cwd));
+    const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 }).catch(() => null);
+    if (r?.code !== 0) return false;
+    this.repos.set(key, repoOf(r.stdout, cwd));
+    return true;
   }
 
   // Refreshes every agent, a few at a time; draws once something changed.
+  // A round still running (a slow machine) is not started again.
   poll(cx) {
-    cx.spawn(async (cx) => {
-      const list = agents();
-      for (let i = 0; i < list.length; i += BATCH) {
-        const done = await Promise.all(list.slice(i, i + BATCH).map((a) => this.load(a)));
-        if (done.includes(true)) cx.notify();
+    if (this.busy || this.closed) return;
+    this.busy = true;
+    this.tasks.push(cx.spawn(async (cx) => {
+      try {
+        const list = agents();
+        const where = new Map(panes().map((p) => [p.pane, p]));
+        for (let i = 0; i < list.length; i += BATCH) {
+          const done = await Promise.all(list.slice(i, i + BATCH).map((a) => this.within(cx, this.load(a, where))));
+          if (done.includes(true)) cx.notify();
+        }
+      } finally {
+        this.busy = false;
       }
+    }));
+  }
+
+  // One agent again now (after its priority was set), so the label shows without waiting for a round.
+  async refresh(address) {
+    const a = agents().find((x) => x.address === address);
+    if (a) await this.load(a, new Map(panes().map((p) => [p.pane, p]))).catch(() => {});
+  }
+
+  // The promise's value, or false when it fails or takes over LOAD_MS: one hung agent doesn't hold the round.
+  within(cx, p) {
+    return new Promise((resolve) => {
+      const t = cx.timer.after(LOAD_MS, () => resolve(false));
+      p.then((v) => (t.cancel(), resolve(v)), () => (t.cancel(), resolve(false)));
     });
   }
 
   // What's known of one agent; true when it changed.
-  async load(a) {
+  async load(a, where) {
     const got = await hc(["get", a.address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
     if (!got) return false;
     const machine = machineOf(a.address);
     const cwd = got.foreground?.cwd ?? got.cwd ?? "";
     const prev = this.said.get(a.address) ?? {};
-    let { text, key } = prev;
+    let text = "", key = null, clipped = false;
     const pid = got.foreground?.pid;
-    let found = null;
     if (pid && cwd && (a.app ?? got.status?.app) === "claude-code") {
       const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, prev.key ?? ""], { on: machine, timeout: 15000 }).catch(() => null);
       const [first, ...rest] = (r?.stdout ?? "").split("\n");
       if (r?.code === 0 && first) {
-        found = first;
-        if (first !== prev.key) text = lastAssistantText(rest.join("\n"));
         key = first;
+        if (first === prev.key) [text, clipped] = [prev.text ?? "", true];
+        else text = lastAssistantText(rest.join("\n"));
       }
     }
-    if (!found) {
-      key = null;
-      text = got.status?.msg ?? "";
-      if (!text) text = screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout);
-    }
-    const next = { text: text ? clipSentences(text, SENTENCES, MAX_CHARS) : "", key, since: got.status_ms, cwd, machine };
+    // The transcript said nothing: Claude's status message, then the end of the screen.
+    if (!text) [text, clipped] = [got.status?.msg ?? "", false];
+    if (!text) text = screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout);
+    // Everything the list shows is worked out here, so drawing it is only formatting.
+    const found = await this.findRepo(machine, cwd);
+    const next = {
+      text: text && !clipped ? clipSentences(text, SENTENCES, MAX_CHARS) : text, key, since: got.status_ms, cwd, machine,
+      repo: this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? repoOf("", cwd) : null),
+      branch: where.get(a.pane)?.branch ?? null,
+      prio: prioOf(got),
+      short: got.labels?.short ?? "",
+      reason: got.labels?.["prio.reason"] ?? "",
+    };
     this.said.set(a.address, next);
-    return next.text !== prev.text || next.since !== prev.since;
+    return found || ["text", "since", "prio", "short", "branch", "repo"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
-    const labels = new Map(terminals().map((t) => [t.address, t]));
-    const where = new Map(panes().map((p) => [p.pane, p]));
     return agents().map((a) => {
       const s = this.said.get(a.address) ?? {};
-      const term = labels.get(a.address);
-      const cwd = s.cwd || where.get(a.pane)?.cwd || "";
       return {
         address: a.address,
         status: a.status,
         space: a.space_name,
         tab: a.tab_name,
-        branch: where.get(a.pane)?.branch ?? null,
-        repo: cwd ? this.repo(machineOf(a.address), cwd) : a.space_name,
+        repo: s.repo ?? a.space_name,
+        branch: s.branch ?? null,
         text: s.text ?? "",
         since: s.since ?? 0,
-        prio: prioOf(term),
-        short: term?.labels?.short ?? "",
-        reason: term?.labels?.["prio.reason"] ?? "",
+        prio: s.prio ?? null,
+        short: s.short ?? "",
+        reason: s.reason ?? "",
       };
     });
   }
@@ -194,7 +236,7 @@ export default class Feed extends View {
       .cursor_pointer()
       .on_click((_e, cx) => {
         if (on) return this.go(r);
-        this.at = this.shown.indexOf(r);
+        this.sel = r.address;
         cx.notify();
       })
       .child(
@@ -226,8 +268,9 @@ export default class Feed extends View {
     const sorted = order(all.filter((r) => matches(r, this.filter)), this.by);
     const gs = this.grouped ? groups(sorted) : [{ repo: null, rows: sorted }];
     this.shown = gs.flatMap((g) => g.rows);
-    this.at = Math.max(0, Math.min(this.at, this.shown.length - 1));
+    this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
+    this.sel = sel?.address ?? null;
 
     // The window of rows that keeps the chosen one in sight (the list doesn't scroll itself).
     const head = (i) => this.grouped && (i === 0 || this.shown[i].repo !== this.shown[i - 1].repo);
@@ -276,8 +319,8 @@ export default class Feed extends View {
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         if (k === "escape") return this.dismiss();
-        if (k === "down" && this.shown.length) this.at = Math.min(this.shown.length - 1, this.at + 1);
-        else if (k === "up" && this.shown.length) this.at = Math.max(0, this.at - 1);
+        if (k === "down") this.step(1);
+        else if (k === "up") this.step(-1);
         else return;
         cx.stop_propagation();
         cx.notify();
@@ -292,7 +335,8 @@ export default class Feed extends View {
           .on_scroll_wheel((e, cx) => {
             this.wheel = (this.wheel ?? 0) + (e.delta_lines ? e.delta_lines.y * 40 : e.delta.y);
             while (Math.abs(this.wheel) >= 40 && this.shown.length) {
-              this.at = Math.max(0, Math.min(this.shown.length - 1, this.at + (this.wheel < 0 ? 1 : -1)));
+              this.step(this.wheel < 0 ? 1 : -1);
+              this.at = this.shown.findIndex((r) => r.address === this.sel);
               this.wheel -= Math.sign(this.wheel) * 40;
             }
             cx.notify();
