@@ -8,7 +8,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, panes, run, exec, hc, theme, props, closeOverlay, nextCommand, checking } from "herdr";
+import { agents, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking } from "herdr";
 import { prioOf, prioColor, setPrio } from "./prio.js";
 import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, STATUS } from "./model.js";
 
@@ -19,6 +19,10 @@ const LIST_MAX = 640;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
+
+// What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
+const said = new Map();
+const repos = new Map();
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
@@ -48,9 +52,8 @@ export default class Feed extends View {
     this.grouped = true;
     this.width = 800;
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
-    this.said = new Map();
-    this.core = new Map();
-    this.repos = new Map();
+    this.said = said;
+    this.repos = repos;
 
     this.input = InputState.new({ placeholder: "Type to filter…" });
     this.input.on("change", (_e, cx) => {
@@ -72,7 +75,8 @@ export default class Feed extends View {
     // Cancelled with the popup, so a closed one neither polls nor takes the next one's commands.
     this.tasks = [];
     if (!checking()) {
-      this.poll(cx);
+      // The first round starts after the first draw, so it knows which rows are in view.
+      this.tasks.push(cx.timer.after(50, (cx) => this.poll(cx)));
       this.tasks.push(cx.timer.every(POLL_MS, (cx) => this.poll(cx)));
     }
     // Esc, tab and the rest come from keys.json (the app takes them before the popup).
@@ -128,6 +132,28 @@ export default class Feed extends View {
     return true;
   }
 
+  // Fills in what a round hasn't loaded yet from what the app already knows (labels, panes), in one
+  // cheap pass, so the first draw is sorted by priority. Loaded fields are never overwritten.
+  seed(list, where) {
+    const terms = new Map(terminals().map((t) => [t.address, t]));
+    for (const a of list) {
+      const s = said.get(a.address) ?? {};
+      if (s.loaded) continue;
+      const t = terms.get(a.address);
+      const p = where.get(a.pane);
+      const cwd = p?.cwd ?? "";
+      said.set(a.address, {
+        ...s,
+        prio: prioOf(t),
+        short: t?.labels?.short ?? "",
+        reason: t?.labels?.["prio.reason"] ?? "",
+        since: s.since || t?.status_ms || 0,
+        branch: p?.branch ?? null,
+        repo: s.repo ?? (cwd ? repos.get(`${machineOf(a.address) ?? ""}|${cwd}`) ?? repoOf("", cwd) : null),
+      });
+    }
+  }
+
   // Refreshes every agent, a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
@@ -135,8 +161,13 @@ export default class Feed extends View {
     this.busy = true;
     this.tasks.push(cx.spawn(async (cx) => {
       try {
-        const list = agents();
         const where = new Map(panes().map((p) => [p.pane, p]));
+        let list = agents();
+        this.seed(list, where);
+        cx.notify();
+        // The rows in view (around the chosen one) first.
+        const near = new Set((this.shown ?? []).slice(Math.max(0, this.at - 4), this.at + 12).map((r) => r.address));
+        list = [...list.filter((a) => near.has(a.address)), ...list.filter((a) => !near.has(a.address))];
         for (let i = 0; i < list.length; i += BATCH) {
           const done = await Promise.all(list.slice(i, i + BATCH).map((a) => this.within(cx, this.load(a, where))));
           if (done.includes(true)) cx.notify();
@@ -187,6 +218,7 @@ export default class Feed extends View {
     const next = {
       text: text && !clipped ? clipSentences(text, SENTENCES, MAX_CHARS) : text, key, since: got.status_ms, cwd, machine,
       repo: this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? repoOf("", cwd) : null),
+      loaded: true,
       branch: where.get(a.pane)?.branch ?? null,
       prio: prioOf(got),
       short: got.labels?.short ?? "",
