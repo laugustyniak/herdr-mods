@@ -1,0 +1,63 @@
+# Feed
+
+A quiet popup listing every agent session, to pick the one to work on next.
+
+This file is the brief: enough to build Feed from an empty folder. The files
+next to it are one build of it. If they don't work on your Herdr, or you want
+it different, build it again from here.
+
+## What you see
+
+A popup (70% x 80%, near the top), dark, one column, generous spacing.
+
+- A filter box with a one-line summary beside it: agent count, how many need
+  you, sort mode (priority / recency), grouping (grouped / flat).
+- One row per agent: a colored dot and status word (needs you, working, done,
+  idle), the short name (`short` label, else tab name), the time since its last
+  reply ("4m ago") and a colored P1-P4 pill. Below: repo, branch (mono) and
+  space name, muted. Below that: the last 3 sentences the agent wrote, muted.
+- Grouped mode puts a small heading with a count and a rule above each repo.
+- A one-line footer: key hints (plus the model's priority reason, if any).
+
+## How it behaves
+
+- Type to filter (repo, space, tab, text, short name). Up/Down move, Enter goes
+  to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
+- `tab` toggles grouped by repo / flat; `ctrl-s` toggles sort by priority
+  (P1 first, unrated last, ties newest reply first) / by recency. Groups are
+  ordered by their best row.
+- `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
+  the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
+  They live in keys.json (`mod:feed`) so typing digits still filters.
+- Reply time is `status_ms` of `hc get <addr> --json`.
+- Agent text, first that exists: the last assistant text of the Claude Code
+  transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
+  Then the last 3 sentences, markdown stripped, at most 320 characters (the end
+  is kept).
+- Repo name: parent folder of `git rev-parse --path-format=absolute
+  --git-common-dir`, so `.worktrees/<branch>` groups with its repo; a folder
+  that is not git is named by its own folder. Asked once per folder.
+- Polling runs only while the popup is open: every 5 s, 8 agents at a time,
+  drawing what is cached first and again when something changed.
+
+## How the transcript is found
+
+One `exec("sh", ...)` per agent, on the agent's machine (`on: machine`), so
+remote agents work the same way. With the foreground pid from `hc get`: read
+`<config dir>/sessions/<pid>.json` for `sessionId` (config dirs `~/.claude*`),
+then `<config dir>/projects/<cwd, every character not a letter or digit as
+"-">/<sessionId>.jsonl`. Transcripts reach many MB: the script prints
+`<path> <size> <mtime>` and only then the last 200000 bytes, and prints no tail
+when that line equals the one passed in (unchanged since the last poll). Walk
+the tail from the end; take the last `type: "assistant"` entry with a
+`text` part.
+
+## Files
+
+- `mod.json`: overlay popup, `place: "none"`.
+- `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
+  group, filter; tests in `../../tests/model.test.js`, run `node --test`).
+- `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-0..4. Esc is not
+  bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
+  would be delivered to the next one. Pick another opener if yours is taken.
