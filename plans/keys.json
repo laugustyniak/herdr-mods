@@ -1,0 +1,9 @@
+{
+  "global": {
+    "ctrl-alt-p": "layout.toggle:plans-sidebar"
+  },
+  "mod:plans": {
+    "r": "plans.refresh",
+    "o": "plans.open"
+  }
+}

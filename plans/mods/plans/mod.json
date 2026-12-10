@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Plans",
+  "base_url": "https://command.lab.augustyniak.ai",
+  "token_env": "AUGUSTYNIAK_COMMAND_READ_TOKEN",
+  "fallback_token_env": "AUGUSTYNIAK_COMMAND_DASHBOARD_TOKEN",
+  "token_file": "~/.config/herdr-app/plans-token",
+  "dashboard_config": "~/github/tools/augustyniak-command/augustyniak-command-dashboard.yaml",
+  "poll_seconds": 60,
+  "insecure_tls": false
+}
