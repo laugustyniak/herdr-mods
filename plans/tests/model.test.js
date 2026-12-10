@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  ageText,
+  formatMoney,
+  formatResetIn,
+  formatSpendSummary,
+  formatUsageLine,
+  groupPlans,
+  parseConfigToken,
+  primaryWindows,
+  statusTone,
+} from "../mods/plans/model.js";
+
+test("parseConfigToken prefers read_token and strips quotes and comments", () => {
+  const yaml = `
+token: "master-123"
+read_token: 'read-only-456' # scoped
+`;
+  assert.equal(parseConfigToken(yaml), "read-only-456");
+  assert.equal(parseConfigToken('token: "master-only"\n'), "master-only");
+  assert.equal(parseConfigToken("# commented: token\n"), "");
+});
+
+test("formatMoney handles USD, EUR, PLN, and others", () => {
+  assert.equal(formatMoney(445.24, "USD"), "$445.24");
+  assert.equal(formatMoney(191.88, "EUR"), "€191.88");
+  assert.equal(formatMoney(92.29, "PLN"), "92.29 zł");
+  assert.equal(formatMoney(445.24, "USD", { decimals: 0 }), "$445");
+});
+
+test("formatSpendSummary joins non-zero currencies and sums missing sources", () => {
+  const res = formatSpendSummary(
+    [
+      { currency: "USD", total: 445.24, missing_sources: 1 },
+      { currency: "EUR", total: 191.88, missing_sources: 0 },
+    ],
+    2,
+  );
+  assert.equal(res.text, "$445 · €192");
+  assert.equal(res.missingCount, 3);
+});
+
+test("formatResetIn renders minutes, hours, and days", () => {
+  const now = Date.parse("2026-12-10T14:00:00Z");
+  assert.equal(formatResetIn("2026-12-10T14:00:20Z", now), "<1m");
+  assert.equal(formatResetIn("2026-12-10T15:48:00Z", now), "1h 48m");
+  assert.equal(formatResetIn("2026-12-12T22:00:00Z", now), "2d 8h");
+  assert.equal(formatResetIn("2026-12-10T13:00:00Z", now), "");
+  assert.equal(formatResetIn(null, now), "");
+});
+
+test("primaryWindows prioritizes 5h and 7d windows and drops empty placeholders", () => {
+  const item = {
+    windows: [
+      { label: "Individual limit", percent: 16, resets_at: "2027-01-01T00:00:00Z", note: "3236 / 20000" },
+      { label: "7d", percent: 7, resets_at: "2026-12-14T21:00:23Z", note: null },
+      { label: "5h", percent: 9, resets_at: "2026-12-10T17:25:00Z", note: null },
+      { label: "Credits", percent: 0, resets_at: null, note: "None" },
+    ],
+  };
+  assert.deepEqual(
+    primaryWindows(item, 2).map((w) => w.label),
+    ["5h", "7d"],
+  );
+});
+
+test("groupPlans splits items into llm, live usage, and licenses", () => {
+  const items = [
+    { id: "cc1", category: "llm_cli", name: "CC A", status: "on_track", percent_used: 39 },
+    { id: "cc2", category: "llm_cli", name: "CC B", status: "warning", percent_used: 85 },
+    { id: "serpapi", category: "scraping", name: "SerpAPI", source: "live", status: "on_track", used: 1176, limit: 15000, percent_used: 7.8 },
+    { id: "apify", category: "scraping", name: "Apify", source: "none", status: "unconfigured", used: 0, limit: 0, monthly_fee: 29, currency: "USD" },
+    { id: "warp", category: "assistant", name: "Warp", source: "none", status: "unconfigured", monthly_fee: 19.44, currency: "USD" },
+  ];
+  const g = groupPlans(items);
+  assert.deepEqual(g.llm.map((i) => i.id), ["cc2", "cc1"]);
+  assert.deepEqual(g.usage.map((i) => i.id), ["serpapi"]);
+  assert.deepEqual(g.licenses.map((i) => i.id), ["apify", "warp"]);
+});
+
+test("formatUsageLine handles quota fractions, spend meters, and fixed fees", () => {
+  assert.equal(formatUsageLine({ source: "live", used: 1176, limit: 15000, unit: "searches / mo" }), "1,176 / 15,000 searches");
+  assert.equal(formatUsageLine({ source: "live", used: 8.54, limit: 0, unit: "$ / mo", currency: "USD" }), "$8.54/mo");
+  assert.equal(formatUsageLine({ source: "none", used: 0, limit: 0, monthly_fee: 29, currency: "USD" }), "$29.00/mo");
+  assert.equal(formatUsageLine({ source: "none", used: 0, limit: 0, monthly_fee: 0, status: "unconfigured" }), "brak live");
+});
+
+test("statusTone and ageText map edge cases cleanly", () => {
+  assert.equal(statusTone("exhausted"), "danger");
+  assert.equal(statusTone("on_track", 82), "warn");
+  assert.equal(statusTone("surplus"), "good");
+  assert.equal(statusTone("unconfigured"), "muted");
+  assert.equal(ageText(1000, 3000), "teraz");
+  assert.equal(ageText(1000, 21000), "20s");
+  assert.equal(ageText(1000, 121000), "2m");
+});
