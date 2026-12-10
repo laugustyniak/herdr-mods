@@ -87,6 +87,57 @@ export function formatResetIn(resetsAt, nowMs = Date.now()) {
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/** Formats local `DD.MM` from a unix-ms timestamp. */
+export function formatShortDate(tsMs) {
+  const d = new Date(tsMs);
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}`;
+}
+
+/** Formats local `HH:MM` from a unix-ms timestamp. */
+export function formatShortTime(tsMs) {
+  const d = new Date(tsMs);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** Formats a window reset as countdown + exact time/date (`1h 48m (19:30)` or `2d 8h (12.12)`). */
+export function formatWindowReset(resetsAt, nowMs = Date.now()) {
+  const countdown = formatResetIn(resetsAt, nowMs);
+  if (!countdown) return "";
+  const ts = Date.parse(resetsAt);
+  const diffMs = ts - nowMs;
+  const exact = diffMs < 86_400_000 ? formatShortTime(ts) : formatShortDate(ts);
+  return `${countdown} (${exact})`;
+}
+
+const CYCLE_LABELS = {
+  monthly: "cykl miesięczny",
+  weekly: "cykl tygodniowy",
+  daily: "cykl dzienny",
+  rolling_5h: "okno 5h",
+};
+
+/**
+ * Formats when/how an item's usage resets so every card and row shows reset timing:
+ * exact `resets_at` first, then `days_left`, then `prepaid` / `cycle` fallback.
+ */
+export function formatResetLabel(item, nowMs = Date.now()) {
+  if (!item) return "";
+  const countdown = formatResetIn(item.resets_at, nowMs);
+  if (countdown) {
+    const ts = Date.parse(item.resets_at);
+    const exact = ts - nowMs < 86_400_000 ? formatShortTime(ts) : formatShortDate(ts);
+    return `reset za ${countdown} (${exact})`;
+  }
+  if (item.days_left != null && Number.isFinite(Number(item.days_left)) && Number(item.days_left) >= 0) {
+    return `reset za ${Math.round(Number(item.days_left))}d`;
+  }
+  if (item.cycle === "prepaid") return "prepaid · bez resetu";
+  if (item.cycle) return CYCLE_LABELS[item.cycle] || `cykl: ${item.cycle}`;
+  return "";
+}
+
 const windowScore = (label = "") => {
   const l = label.toLowerCase();
   if (l.includes("5h")) return 0;

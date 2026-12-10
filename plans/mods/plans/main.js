@@ -7,9 +7,10 @@ import { appHome, checking, exec, home, nextCommand, props, readTextFile, theme,
 import {
   ageText,
   formatMoney,
-  formatResetIn,
+  formatResetLabel,
   formatSpendSummary,
   formatUsageLine,
+  formatWindowReset,
   groupPlans,
   parseConfigToken,
   primaryWindows,
@@ -249,6 +250,7 @@ export default class Plans extends View {
       ? "limit"
       : `${Math.round(Number(item.percent_used) || 0)}%`;
     const fee = Number(item.monthly_fee) > 0 ? formatMoney(item.monthly_fee, item.currency || "USD", { decimals: 0 }) : "";
+    const resetLabel = formatResetLabel(item, nowMs);
 
     return v_flex()
       .id(`plan-${item.id}`)
@@ -274,7 +276,7 @@ export default class Plans extends View {
             .gap(4)
             .children(
               wins.map((w) => {
-                const reset = formatResetIn(w.resets_at, nowMs);
+                const reset = formatWindowReset(w.resets_at, nowMs);
                 const wTone = statusTone(item.status === "surplus" ? "surplus" : "on_track", w.percent);
                 return v_flex()
                   .gap(2)
@@ -299,18 +301,24 @@ export default class Plans extends View {
         ),
       )
       .when(wins.length === 0, (el) =>
-        el.child(div().text_size(10.5).text_color(t.muted).child(formatUsageLine(item))),
+        el.child(
+          v_flex()
+            .gap(2)
+            .child(div().text_size(10.5).text_color(t.muted).child(formatUsageLine(item)))
+            .when(Boolean(resetLabel), (r) => r.child(div().text_size(10).text_color(t.dim).child(`↻ ${resetLabel}`))),
+        ),
       );
   }
 
-  compactRow(t, item) {
+  compactRow(t, item, nowMs) {
     const tone = statusTone(item.status, item.percent_used);
     const hasBar = Number(item.limit) > 0 && item.source === "live";
+    const resetLabel = formatResetLabel(item, nowMs);
     return v_flex()
       .id(`row-${item.id}`)
       .px(8)
       .py(5)
-      .gap(4)
+      .gap(3)
       .rounded(6)
       .hover((s) => s.bg(t.hover))
       .child(
@@ -321,6 +329,7 @@ export default class Plans extends View {
           .child(div().flex_1().truncate().text_size(11.8).text_color(item.status === "unconfigured" ? t.muted : t.foreground).child(item.name || item.id))
           .child(div().flex_none().text_size(11).text_color(tone === "danger" || tone === "warn" ? toneColor(t, tone) : t.muted).child(formatUsageLine(item))),
       )
+      .when(Boolean(resetLabel), (el) => el.child(div().text_size(10).text_color(t.dim).child(`↻ ${resetLabel}`)))
       .when(hasBar, (el) => el.child(this.progressBar(t, item.percent_used, tone)));
   }
 
@@ -455,7 +464,7 @@ export default class Plans extends View {
           .when(usage.length > 0, (el) =>
             el
               .child(this.sectionHeading(t, "API & Scraping", usage.length))
-              .child(v_flex().gap(2).children(usage.map((item) => this.compactRow(t, item)))),
+              .child(v_flex().gap(2).children(usage.map((item) => this.compactRow(t, item, nowMs)))),
           )
           .when(licenses.length > 0, (el) =>
             el
@@ -477,7 +486,7 @@ export default class Plans extends View {
                 ),
               )
               .when(cache.licensesOpen, (sub) =>
-                sub.child(v_flex().gap(2).children(licenses.map((item) => this.compactRow(t, item)))),
+                sub.child(v_flex().gap(2).children(licenses.map((item) => this.compactRow(t, item, nowMs)))),
               ),
           ),
       )

@@ -4,8 +4,12 @@ import {
   ageText,
   formatMoney,
   formatResetIn,
+  formatResetLabel,
+  formatShortDate,
+  formatShortTime,
   formatSpendSummary,
   formatUsageLine,
+  formatWindowReset,
   groupPlans,
   parseConfigToken,
   primaryWindows,
@@ -94,4 +98,28 @@ test("statusTone and ageText map edge cases cleanly", () => {
   assert.equal(ageText(1000, 3000), "teraz");
   assert.equal(ageText(1000, 21000), "20s");
   assert.equal(ageText(1000, 121000), "2m");
+});
+
+test("formatWindowReset includes exact time (<24h) or date (>=24h)", () => {
+  const now = new Date(2026, 11, 10, 14, 0, 0).getTime();
+  const in2h = new Date(2026, 11, 10, 16, 15, 0).toISOString();
+  const in3d = new Date(2026, 11, 13, 18, 0, 0).toISOString();
+  assert.equal(formatWindowReset(in2h, now), `2h 15m (${formatShortTime(Date.parse(in2h))})`);
+  assert.equal(formatWindowReset(in3d, now), `3d 4h (${formatShortDate(Date.parse(in3d))})`);
+  assert.equal(formatWindowReset(null, now), "");
+  assert.equal(formatWindowReset(new Date(now - 1000).toISOString(), now), "");
+});
+
+test("formatResetLabel covers resets_at, days_left, prepaid, and cycle fallbacks", () => {
+  const now = new Date(2026, 11, 10, 14, 0, 0).getTime();
+  const in5h = new Date(2026, 11, 10, 19, 30, 0).toISOString();
+  const in22d = new Date(2027, 0, 1, 0, 0, 0).toISOString();
+
+  assert.equal(formatResetLabel({ resets_at: in5h, cycle: "rolling_5h" }, now), `reset za 5h 30m (${formatShortTime(Date.parse(in5h))})`);
+  assert.match(formatResetLabel({ resets_at: in22d, cycle: "monthly" }, now), /^reset za 21d \d+h \(01\.01\)$/);
+  assert.equal(formatResetLabel({ resets_at: null, days_left: 13, cycle: "monthly" }, now), "reset za 13d");
+  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "prepaid" }, now), "prepaid · bez resetu");
+  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "monthly" }, now), "cykl miesięczny");
+  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "weekly" }, now), "cykl tygodniowy");
+  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "daily" }, now), "cykl dzienny");
 });
