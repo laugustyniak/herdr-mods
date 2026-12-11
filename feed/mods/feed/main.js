@@ -17,7 +17,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -191,6 +191,9 @@ export default class Feed extends View {
   async saveFocus() {
     const r = await exec("sh", ["-c", WRITE_FOCUS, "sh", this.focusFile, this.fin.value().trim()]).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) return notify({ title: "Focus not saved", body: r.stderr.trim().slice(-300), level: "error" });
+    // Until the re-rank is back, rows that mention a focus word rank first as P1?.
+    this.guess = focusWords(this.fin.value());
+    this.cx.notify();
     this.input.focus();
     this.rerank();
   }
@@ -202,6 +205,7 @@ export default class Feed extends View {
     notify({ title: "Re-rank", body: "Rating sessions...", timeout: 3000 });
     const r = await exec("zsh", ["-lc", props()?.rerank || PRIO], { timeout: 600000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
     reranking = false;
+    this.guess = null;
     notify(r.code === 0
       ? { title: "Re-rank done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
       : { title: "Re-rank failed", body: r.stderr.trim().slice(-300), level: "error" });
@@ -417,7 +421,7 @@ export default class Feed extends View {
           .child(div().flex_none().text_size(12).text_color(o.dim).child(ago(r.since, now)))
           .when(r.prio != null, (el) =>
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-              .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}`))),
+              .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
       .child(
         h_flex().gap(8).items_center().pl(17).text_size(12).text_color(o.dim)
@@ -435,7 +439,7 @@ export default class Feed extends View {
     const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border };
     const now = Date.now();
-    const all = this.rows();
+    const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const found = all.filter((r) => matches(r, this.filter));
     const sorted = this.page ? triage(found, dayISO(now)) : order(found, this.by);
     const gs = this.grouped ? groups(sorted) : [{ repo: null, rows: sorted }];

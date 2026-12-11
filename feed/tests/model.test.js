@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -105,4 +105,18 @@ test("triage hides done today and snoozed past today, keeps older done and expir
     { address: "plain" },
   ];
   assert.deepEqual(triage(rows, "2026-12-11").map((r) => r.address).sort(), ["done-yesterday", "plain", "snooze-expired", "snooze-today"]);
+});
+
+test("focusWords keeps distinct words of 4+ letters, lowercase, without filler", () => {
+  assert.deepEqual(focusWords("Dziś herdr: szybki re-ranking, PR #288 i AI-Tax herdr"), ["herdr", "szybki", "re-ranking", "#288", "ai-tax"]);
+  assert.deepEqual(focusWords(""), []);
+});
+
+test("focusHit matches a focus word in name, repo, branch, space or report", () => {
+  const r = { name: "focus view", repo: "herdr-mods", branch: "feat/1-x", space: "herdr", text: "Fixed the AI-Tax ETL." };
+  assert.equal(focusHit(r, ["ai-tax"]), true);
+  assert.equal(focusHit(r, ["herdr"]), true);
+  assert.equal(focusHit(r, ["juddges"]), false);
+  assert.equal(focusHit({ name: "x", repo: "y", branch: null, space: null, text: "" }, ["null"]), false);
+  assert.equal(focusHit(r, []), false);
 });

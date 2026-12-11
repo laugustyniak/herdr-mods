@@ -92,6 +92,18 @@ export function triage(rows, today) {
     .sort((a, b) => rank(a) - rank(b) || (a.prio ?? 9) - (b.prio ?? 9) || (b.since ?? 0) - (a.since ?? 0));
 }
 
+// The focus prompt's words a row can mention: 4+ letters, lowercase, without filler.
+const FILLER = new Set(["dziś", "dzisiaj", "teraz", "tylko", "oraz", "today", "only", "with"]);
+export function focusWords(text) {
+  return [...new Set(text.toLowerCase().match(/[\p{L}\p{N}#-]{4,}/gu) ?? [])].filter((w) => !FILLER.has(w));
+}
+
+// Whether a row mentions a focus word in its name, repo, branch, space or latest report.
+export function focusHit(r, words) {
+  const hay = [r.name, r.repo, r.branch, r.space, r.text].filter(Boolean).join(" ").toLowerCase();
+  return words.some((w) => hay.includes(w));
+}
+
 // Rows already in order -> [{ repo, rows }], groups ordered by their best (first) row.
 export function groups(rows) {
   const m = new Map();
