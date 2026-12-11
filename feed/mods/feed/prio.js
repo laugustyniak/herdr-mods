@@ -69,7 +69,7 @@ export function focusedTerminal() {
   return f?.shown ?? f?.terminal ?? f?.agent ?? null;
 }
 
-const PRIO = '"$HOME/.local/bin/herdr-prio"';
+export const PRIO = '"$HOME/.local/bin/herdr-prio"';
 
 // Runs herdr-prio through a login zsh: its PATH (uv) and the Langfuse keys.
 function herdrPrio(args, timeout = 120000) {

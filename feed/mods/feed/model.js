@@ -77,6 +77,21 @@ export function order(rows, by) {
   return [...rows].sort((a, b) => (by === "prio" ? (a.prio ?? 9) - (b.prio ?? 9) : 0) || (b.since ?? 0) - (a.since ?? 0));
 }
 
+// The local day as YYYY-MM-DD, plus an offset in days: the format of the triage.* labels, which compare as strings.
+export function dayISO(ms, plus = 0) {
+  const d = new Date(ms);
+  d.setDate(d.getDate() + plus);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// The page's order: needs you, then P1..P4 (unrated last), then newest reply; done today and snoozed past today are hidden.
+export function triage(rows, today) {
+  const rank = (r) => (r.status === "blocked" ? 0 : 1);
+  return rows
+    .filter((r) => r.done !== today && !(r.snooze && r.snooze > today))
+    .sort((a, b) => rank(a) - rank(b) || (a.prio ?? 9) - (b.prio ?? 9) || (b.since ?? 0) - (a.since ?? 0));
+}
+
 // Rows already in order -> [{ repo, rows }], groups ordered by their best (first) row.
 export function groups(rows) {
   const m = new Map();
