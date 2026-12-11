@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -75,4 +75,34 @@ test("indexOf: the chosen address survives a reorder, a vanished one falls back 
   assert.equal(indexOf([a[0], a[2]], "t2", 1), 1);
   assert.equal(indexOf([a[0]], "t2", 2), 0);
   assert.equal(indexOf([], null, 0), 0);
+});
+
+test("dayISO is the local day, with an offset in days", () => {
+  const d = new Date(2026, 11, 31, 23, 30).getTime();
+  assert.equal(dayISO(d), "2026-12-31");
+  assert.equal(dayISO(d, 1), "2027-01-01");
+});
+
+test("triage orders needs-you first, then prio with unrated last, ties newest first", () => {
+  const rows = [
+    { address: "a", status: "working", prio: 1, since: 1 },
+    { address: "b", status: "blocked", prio: 3, since: 1 },
+    { address: "c", status: "idle", prio: null, since: 9 },
+    { address: "d", status: "idle", prio: 2, since: 5 },
+    { address: "e", status: "idle", prio: 2, since: 7 },
+    { address: "f", status: "blocked", prio: 1, since: 1 },
+  ];
+  assert.deepEqual(triage(rows, "2026-12-11").map((r) => r.address), ["f", "b", "a", "e", "d", "c"]);
+});
+
+test("triage hides done today and snoozed past today, keeps older done and expired snooze", () => {
+  const rows = [
+    { address: "done-today", done: "2026-12-11" },
+    { address: "done-yesterday", done: "2026-12-10" },
+    { address: "snoozed", snooze: "2026-12-12" },
+    { address: "snooze-today", snooze: "2026-12-11" },
+    { address: "snooze-expired", snooze: "2026-12-10" },
+    { address: "plain" },
+  ];
+  assert.deepEqual(triage(rows, "2026-12-11").map((r) => r.address).sort(), ["done-yesterday", "plain", "snooze-expired", "snooze-today"]);
 });

@@ -9,6 +9,10 @@
     "alt-2": "feed.prio-2",
     "alt-3": "feed.prio-3",
     "alt-4": "feed.prio-4",
-    "alt-0": "feed.prio-auto"
+    "alt-0": "feed.prio-auto",
+    "alt-d": "feed.done",
+    "alt-p": "feed.snooze",
+    "alt-n": "feed.note",
+    "alt-r": "feed.rerank"
   }
 }

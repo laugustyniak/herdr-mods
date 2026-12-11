@@ -40,6 +40,31 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - Polling runs only while the popup is open: every 5 s, 8 agents at a time,
   drawing what is cached first and again when something changed.
 
+## Page mode
+
+Prop `mode: "page"` runs the same view as a block of a triage layout (not a popup).
+Popup behaviour is unchanged.
+
+- Never closes: Enter runs `layout.switch {name}` (prop `focusLayout`, default
+  `focus`) first, then `agent.focus {terminal}`. Esc leaves a note or the focus
+  field, nothing more.
+- Flat list, ordered: needs you, then P1..P4 (unrated last), then newest reply
+  (`triage()` in `model.js`). Rows with label `triage.done` = today or
+  `triage.snooze` after today (local day, `YYYY-MM-DD`) are hidden. Rows show
+  the `triage.note` label and the `prio.reason`.
+- `alt-d` sets `triage.done=<today>`, `alt-p` `triage.snooze=<tomorrow>`,
+  `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
+  Esc cancels), `alt-r` re-ranks. Labels are written with `hc label <addr>`,
+  so remote (`machine/...`) agents work. `tab` moves between the filter and
+  the focus field.
+- Prop `rerank`: shell command (run with `zsh -lc`) that rates the sessions;
+  default is the `herdr-prio` call of `prio.js`. One at a time from this mod;
+  herdr-prio's own flock covers its timer.
+- Prop `focusFile`: path (`~/` expanded). With it, a one-line field above the
+  list is prefilled with the file; Enter writes the file (text passed as an
+  argument to `sh`, never inside the script) and then re-ranks. Without it, no
+  field.
+
 ## How the transcript is found
 
 One `exec("sh", ...)` per agent, on the agent's machine (`on: machine`), so
@@ -58,6 +83,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-0..4. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.
