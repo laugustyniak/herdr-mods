@@ -101,6 +101,87 @@ export function formatShortTime(tsMs) {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/**
+ * Computes the next local monthly reset timestamp (23:59:59) for `anchorDay` (1..31).
+ * Clamps to month length (e.g. day 31 in Feb -> Feb 28/29) and advances to next month if passed.
+ */
+export function nextMonthlyResetMs(anchorDay, nowMs = Date.now()) {
+  const now = new Date(nowMs);
+  const day = Math.max(1, Math.min(31, Math.round(Number(anchorDay) || 1)));
+  const makeTarget = (year, month) => {
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    return new Date(year, month, Math.min(day, lastDay), 23, 59, 59, 0).getTime();
+  };
+  const curr = makeTarget(now.getFullYear(), now.getMonth());
+  if (curr > nowMs) return curr;
+  return makeTarget(now.getFullYear(), now.getMonth() + 1);
+}
+
+/**
+ * Resolves a concrete reset timestamp (`tsMs`) and whether it is estimated from config/cycle.
+ * Priority: live `resets_at` -> `days_left` -> `prepaid` (null) -> cycle/`reset_days` anchor.
+ */
+export function resolveResetTimestamp(item, nowMs = Date.now(), resetDays = {}) {
+  if (!item) return { tsMs: null, estimated: false };
+  if (item.resets_at) {
+    const ts = Date.parse(item.resets_at);
+    if (Number.isFinite(ts) && ts > nowMs) {
+      return { tsMs: ts, estimated: false };
+    }
+  }
+  if (item.days_left != null && Number.isFinite(Number(item.days_left)) && Number(item.days_left) >= 0) {
+    return { tsMs: nowMs + Math.round(Number(item.days_left)) * 86_400_000, estimated: true };
+  }
+  if (item.cycle === "prepaid") {
+    return { tsMs: null, estimated: false };
+  }
+  const cycle = item.cycle || "monthly";
+  if (cycle === "monthly") {
+    const anchor = Number(resetDays?.[item.id]) || 1;
+    return { tsMs: nextMonthlyResetMs(anchor, nowMs), estimated: true };
+  }
+  if (cycle === "weekly") {
+    const now = new Date(nowMs);
+    const daysUntilMon = ((8 - now.getDay()) % 7) || 7;
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysUntilMon, 0, 0, 0, 0).getTime();
+    return { tsMs: target, estimated: true };
+  }
+  if (cycle === "daily") {
+    const now = new Date(nowMs);
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0).getTime();
+    return { tsMs: target, estimated: true };
+  }
+  return { tsMs: null, estimated: false };
+}
+
+/**
+ * Classifies remaining time until reset into `"urgent" | "soon" | "calm" | "none"`
+ * scaled by window/cycle length so imminent resets stand out.
+ */
+export function resetUrgency(tsMs, cycleOrLabel = "monthly", nowMs = Date.now()) {
+  if (!tsMs || !Number.isFinite(tsMs) || tsMs <= nowMs) return "none";
+  const diffMs = tsMs - nowMs;
+  const l = String(cycleOrLabel || "monthly").toLowerCase();
+  if (l.includes("5h")) {
+    if (diffMs <= 45 * 60_000) return "urgent";
+    if (diffMs <= 2 * 3600_000) return "soon";
+    return "calm";
+  }
+  if (l.includes("daily")) {
+    if (diffMs <= 3 * 3600_000) return "urgent";
+    if (diffMs <= 8 * 3600_000) return "soon";
+    return "calm";
+  }
+  if (l.includes("7d") || l.includes("weekly")) {
+    if (diffMs <= 24 * 3600_000) return "urgent";
+    if (diffMs <= 3 * 86_400_000) return "soon";
+    return "calm";
+  }
+  if (diffMs <= 3 * 86_400_000) return "urgent";
+  if (diffMs <= 7 * 86_400_000) return "soon";
+  return "calm";
+}
+
 /** Formats a window reset as countdown + exact time/date (`1h 48m (19:30)` or `2d 8h (12.12)`). */
 export function formatWindowReset(resetsAt, nowMs = Date.now()) {
   const countdown = formatResetIn(resetsAt, nowMs);
@@ -111,31 +192,39 @@ export function formatWindowReset(resetsAt, nowMs = Date.now()) {
   return `${countdown} (${exact})`;
 }
 
-const CYCLE_LABELS = {
-  monthly: "cykl miesięczny",
-  weekly: "cykl tygodniowy",
-  daily: "cykl dzienny",
-  rolling_5h: "okno 5h",
-};
+/** Returns `{ text, urgency }` for an LLM rate-limit window row. */
+export function formatWindowResetInfo(win, nowMs = Date.now()) {
+  const text = formatWindowReset(win?.resets_at, nowMs);
+  if (!text) return { text: "", urgency: "none" };
+  const urgency = resetUrgency(Date.parse(win.resets_at), win?.label || "monthly", nowMs);
+  return { text, urgency };
+}
 
 /**
- * Formats when/how an item's usage resets so every card and row shows reset timing:
- * exact `resets_at` first, then `days_left`, then `prepaid` / `cycle` fallback.
+ * Returns `{ text, urgency, estimated }` for any plan item so every row shows a
+ * concrete reset date/time (except `prepaid · bez resetu`) and urgency color.
  */
-export function formatResetLabel(item, nowMs = Date.now()) {
-  if (!item) return "";
-  const countdown = formatResetIn(item.resets_at, nowMs);
-  if (countdown) {
-    const ts = Date.parse(item.resets_at);
-    const exact = ts - nowMs < 86_400_000 ? formatShortTime(ts) : formatShortDate(ts);
-    return `reset za ${countdown} (${exact})`;
+export function formatResetInfo(item, nowMs = Date.now(), resetDays = {}) {
+  if (!item) return { text: "", urgency: "none", estimated: false };
+  if (item.cycle === "prepaid" && !item.resets_at) {
+    return { text: "prepaid · bez resetu", urgency: "none", estimated: false };
   }
-  if (item.days_left != null && Number.isFinite(Number(item.days_left)) && Number(item.days_left) >= 0) {
-    return `reset za ${Math.round(Number(item.days_left))}d`;
-  }
-  if (item.cycle === "prepaid") return "prepaid · bez resetu";
-  if (item.cycle) return CYCLE_LABELS[item.cycle] || `cykl: ${item.cycle}`;
-  return "";
+  const { tsMs, estimated } = resolveResetTimestamp(item, nowMs, resetDays);
+  if (!tsMs) return { text: "", urgency: "none", estimated: false };
+  const iso = new Date(tsMs).toISOString();
+  const countdown = formatResetIn(iso, nowMs) || "<1m";
+  const exact = tsMs - nowMs < 86_400_000 ? formatShortTime(tsMs) : formatShortDate(tsMs);
+  const prefix = estimated ? "~" : "";
+  return {
+    text: `reset ${prefix}${exact} · ${countdown}`,
+    urgency: resetUrgency(tsMs, item.cycle || "monthly", nowMs),
+    estimated,
+  };
+}
+
+/** Backwards-compatible string helper wrapping `formatResetInfo`. */
+export function formatResetLabel(item, nowMs = Date.now(), resetDays = {}) {
+  return formatResetInfo(item, nowMs, resetDays).text;
 }
 
 const windowScore = (label = "") => {

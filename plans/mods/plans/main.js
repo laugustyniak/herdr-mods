@@ -7,10 +7,10 @@ import { appHome, checking, exec, home, nextCommand, props, readTextFile, theme,
 import {
   ageText,
   formatMoney,
-  formatResetLabel,
+  formatResetInfo,
   formatSpendSummary,
   formatUsageLine,
-  formatWindowReset,
+  formatWindowResetInfo,
   groupPlans,
   parseConfigToken,
   primaryWindows,
@@ -25,6 +25,12 @@ const DEFAULTS = {
   dashboard_config: "~/github/tools/augustyniak-command/augustyniak-command-dashboard.yaml",
   poll_seconds: 60,
   insecure_tls: false,
+  reset_days: {
+    apify: 8,
+    firecrawl: 4,
+    serpapi: 23,
+    warp: 20,
+  },
 };
 
 // Module-level cache survives layout toggles so reopening the sidebar paints at once.
@@ -49,6 +55,13 @@ const toneColor = (t, tone) => {
   if (tone === "good") return t.done;
   if (tone === "muted") return t.dim;
   return t.foreground;
+};
+
+const urgencyColor = (t, urgency) => {
+  if (urgency === "urgent") return t.blocked;
+  if (urgency === "soon") return t.working;
+  if (urgency === "calm") return t.done;
+  return t.dim;
 };
 
 // Fetches /api/v1/plans via curl with the bearer token passed on stdin (`-K -`) so
@@ -239,6 +252,18 @@ export default class Plans extends View {
       .child(div().h(4).rounded(2).w(`${pct}%`).bg(tone === "normal" ? t.foreground : fill));
   }
 
+  resetBadge(t, text, urgency) {
+    const col = urgencyColor(t, urgency);
+    const highlight = urgency === "urgent" || urgency === "soon";
+    return h_flex()
+      .flex_none()
+      .items_center()
+      .gap(4)
+      .when(highlight, (el) => el.px(5).py(1).rounded(4).bg(tint(col, "22")))
+      .child(div().size(5).flex_none().rounded(3).bg(col))
+      .child(div().text_size(10).text_color(col).when(highlight, (el) => el.font_medium()).child(text));
+  }
+
   llmCard(t, item, nowMs) {
     const wins = primaryWindows(item, 2);
     const tone = statusTone(item.status);
@@ -250,7 +275,7 @@ export default class Plans extends View {
       ? "limit"
       : `${Math.round(Number(item.percent_used) || 0)}%`;
     const fee = Number(item.monthly_fee) > 0 ? formatMoney(item.monthly_fee, item.currency || "USD", { decimals: 0 }) : "";
-    const resetLabel = formatResetLabel(item, nowMs);
+    const resetInfo = formatResetInfo(item, nowMs, this.cfg?.reset_days);
 
     return v_flex()
       .id(`plan-${item.id}`)
@@ -276,7 +301,7 @@ export default class Plans extends View {
             .gap(4)
             .children(
               wins.map((w) => {
-                const reset = formatWindowReset(w.resets_at, nowMs);
+                const winReset = formatWindowResetInfo(w, nowMs);
                 const wTone = statusTone(item.status === "surplus" ? "surplus" : "on_track", w.percent);
                 return v_flex()
                   .gap(2)
@@ -291,8 +316,9 @@ export default class Plans extends View {
                         h_flex()
                           .flex_none()
                           .gap(5)
+                          .items_center()
                           .child(div().text_color(t.foreground).font_medium().child(`${Math.round(w.percent)}%`))
-                          .when(Boolean(reset), (r) => r.child(div().text_color(t.dim).child(reset))),
+                          .when(Boolean(winReset.text), (r) => r.child(this.resetBadge(t, winReset.text, winReset.urgency))),
                       ),
                   )
                   .child(this.progressBar(t, w.percent, wTone));
@@ -303,9 +329,9 @@ export default class Plans extends View {
       .when(wins.length === 0, (el) =>
         el.child(
           v_flex()
-            .gap(2)
+            .gap(3)
             .child(div().text_size(10.5).text_color(t.muted).child(formatUsageLine(item)))
-            .when(Boolean(resetLabel), (r) => r.child(div().text_size(10).text_color(t.dim).child(`↻ ${resetLabel}`))),
+            .when(Boolean(resetInfo.text), (r) => r.child(this.resetBadge(t, resetInfo.text, resetInfo.urgency))),
         ),
       );
   }
@@ -313,7 +339,7 @@ export default class Plans extends View {
   compactRow(t, item, nowMs) {
     const tone = statusTone(item.status, item.percent_used);
     const hasBar = Number(item.limit) > 0 && item.source === "live";
-    const resetLabel = formatResetLabel(item, nowMs);
+    const resetInfo = formatResetInfo(item, nowMs, this.cfg?.reset_days);
     return v_flex()
       .id(`row-${item.id}`)
       .px(8)
@@ -329,7 +355,7 @@ export default class Plans extends View {
           .child(div().flex_1().truncate().text_size(11.8).text_color(item.status === "unconfigured" ? t.muted : t.foreground).child(item.name || item.id))
           .child(div().flex_none().text_size(11).text_color(tone === "danger" || tone === "warn" ? toneColor(t, tone) : t.muted).child(formatUsageLine(item))),
       )
-      .when(Boolean(resetLabel), (el) => el.child(div().text_size(10).text_color(t.dim).child(`↻ ${resetLabel}`)))
+      .when(Boolean(resetInfo.text), (el) => el.child(this.resetBadge(t, resetInfo.text, resetInfo.urgency)))
       .when(hasBar, (el) => el.child(this.progressBar(t, item.percent_used, tone)));
   }
 
@@ -422,6 +448,17 @@ export default class Plans extends View {
                   ),
                 ),
             ),
+          )
+          .child(
+            h_flex()
+              .items_center()
+              .gap(10)
+              .text_size(9.5)
+              .text_color(t.dim)
+              .child("Reset:")
+              .child(h_flex().items_center().gap(3).child(div().size(5).rounded(3).bg(t.blocked)).child("pilny"))
+              .child(h_flex().items_center().gap(3).child(div().size(5).rounded(3).bg(t.working)).child("wkrótce"))
+              .child(h_flex().items_center().gap(3).child(div().size(5).rounded(3).bg(t.done)).child("spokój")),
           ),
       )
       // Error banner (keeps last cached data visible underneath)

@@ -7,5 +7,11 @@
   "token_file": "~/.config/herdr-app/plans-token",
   "dashboard_config": "~/github/tools/augustyniak-command/augustyniak-command-dashboard.yaml",
   "poll_seconds": 60,
-  "insecure_tls": false
+  "insecure_tls": false,
+  "reset_days": {
+    "apify": 8,
+    "firecrawl": 4,
+    "serpapi": 23,
+    "warp": 20
+  }
 }

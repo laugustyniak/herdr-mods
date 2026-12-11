@@ -4,11 +4,16 @@ A right sidebar (or panel tab) listing every AI subscription, API meter, scrapin
 
 ## What you see
 
-- **Sticky header:** `Plans & Usage`, freshness age, manual refresh (`↻`), and month-to-date spend summary across currencies (`$445 · €192`) with a missing-source badge when a paid meter failed to answer.
-- **LLM CLI:** cards for Claude Code accounts, Codex, Antigravity/Gemini, etc., sorted by urgency (`exhausted` → `warning` → `on_track` → `surplus`), showing up to two primary windows (`5h` and `7d`) with progress bars and reset countdowns.
-- **API & Scraping:** live metered services (Anthropic API, OpenAI API, fal.ai, SerpAPI, Firecrawl) with usage readouts and progress bars where limits exist.
-- **Licencje i reszta:** collapsible section (collapsed by default) listing remaining fixed subscriptions and unconfigured services.
+- **Sticky header:** `Plans & Usage`, freshness age, manual refresh (`↻`), month-to-date spend summary across currencies (`$445 · €192`), and a reset urgency legend (`pilny` / `wkrótce` / `spokój`).
+- **LLM CLI:** cards for Claude Code accounts, Codex, Antigravity/Gemini, etc., sorted by urgency (`exhausted` → `warning` → `on_track` → `surplus`), showing up to two primary windows (`5h` and `7d`) with progress bars and color-coded reset countdown + time/date.
+- **API & Scraping:** live metered services (Anthropic API, OpenAI API, fal.ai, SerpAPI, Firecrawl) with usage readouts, reset dates + urgency color, and progress bars where limits exist.
+- **Licencje i reszta:** collapsible section (collapsed by default) listing remaining fixed subscriptions and unconfigured services with concrete or estimated (`~DD.MM`) reset dates (or `prepaid · bez resetu`).
 - **Footer:** `Otwórz dashboard ↗` opens `${base_url}/plans` in your browser.
+
+## Layout placement
+
+- Place `plans-sidebar` only in your normal layout (e.g. `main-panels.json`) and leave it out of `focus.json` so Focus mode stays distraction-free.
+- Optional `reset_days` map in `mod.json` supplies billing reset day-of-month fallbacks (1–31) for providers that do not expose `resets_at` via API.
 
 ## Auth (zero secrets in `mod.json`)
 

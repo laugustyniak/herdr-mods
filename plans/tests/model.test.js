@@ -4,15 +4,20 @@ import {
   ageText,
   formatMoney,
   formatResetIn,
+  formatResetInfo,
   formatResetLabel,
   formatShortDate,
   formatShortTime,
   formatSpendSummary,
   formatUsageLine,
   formatWindowReset,
+  formatWindowResetInfo,
   groupPlans,
+  nextMonthlyResetMs,
   parseConfigToken,
   primaryWindows,
+  resetUrgency,
+  resolveResetTimestamp,
   statusTone,
 } from "../mods/plans/model.js";
 
@@ -110,16 +115,50 @@ test("formatWindowReset includes exact time (<24h) or date (>=24h)", () => {
   assert.equal(formatWindowReset(new Date(now - 1000).toISOString(), now), "");
 });
 
-test("formatResetLabel covers resets_at, days_left, prepaid, and cycle fallbacks", () => {
+test("formatResetLabel and formatResetInfo cover resets_at, days_left, reset_days, prepaid, and cycle fallbacks", () => {
   const now = new Date(2026, 11, 10, 14, 0, 0).getTime();
   const in5h = new Date(2026, 11, 10, 19, 30, 0).toISOString();
   const in22d = new Date(2027, 0, 1, 0, 0, 0).toISOString();
 
-  assert.equal(formatResetLabel({ resets_at: in5h, cycle: "rolling_5h" }, now), `reset za 5h 30m (${formatShortTime(Date.parse(in5h))})`);
-  assert.match(formatResetLabel({ resets_at: in22d, cycle: "monthly" }, now), /^reset za 21d \d+h \(01\.01\)$/);
-  assert.equal(formatResetLabel({ resets_at: null, days_left: 13, cycle: "monthly" }, now), "reset za 13d");
+  assert.equal(formatResetLabel({ resets_at: in5h, cycle: "rolling_5h" }, now), `reset ${formatShortTime(Date.parse(in5h))} · 5h 30m`);
+  assert.match(formatResetLabel({ resets_at: in22d, cycle: "monthly" }, now), /^reset 01\.01 · 21d \d+h$/);
+  assert.match(formatResetLabel({ resets_at: null, days_left: 13, cycle: "monthly" }, now), /^reset ~\d{2}\.\d{2} · 13d$/);
   assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "prepaid" }, now), "prepaid · bez resetu");
-  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "monthly" }, now), "cykl miesięczny");
-  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "weekly" }, now), "cykl tygodniowy");
-  assert.equal(formatResetLabel({ resets_at: null, days_left: null, cycle: "daily" }, now), "cykl dzienny");
+  assert.equal(formatResetLabel({ id: "apify", resets_at: null, days_left: null, cycle: "monthly" }, now, { apify: 8 }), "reset ~08.01 · 29d 9h");
+  assert.equal(formatResetLabel({ id: "warp", resets_at: null, days_left: null, cycle: "monthly" }, now, { warp: 20 }), "reset ~20.12 · 10d 9h");
+  assert.match(formatResetLabel({ id: "w", resets_at: null, days_left: null, cycle: "weekly" }, now), /^reset ~\d{2}\.\d{2} · /);
+  assert.match(formatResetLabel({ id: "d", resets_at: null, days_left: null, cycle: "daily" }, now), /^reset ~\d{2}:\d{2} · /);
+
+  const urgentInfo = formatResetInfo({ id: "serpapi", resets_at: new Date(now + 2 * 86_400_000).toISOString(), cycle: "monthly" }, now);
+  assert.equal(urgentInfo.urgency, "urgent");
+  assert.equal(urgentInfo.estimated, false);
+});
+
+test("nextMonthlyResetMs, resolveResetTimestamp, resetUrgency, and formatWindowResetInfo", () => {
+  const now = new Date(2026, 11, 10, 14, 0, 0).getTime();
+  // Day 23 of Dec 2026 is still ahead -> Dec 23
+  assert.equal(formatShortDate(nextMonthlyResetMs(23, now)), "23.12");
+  // Day 4 of Dec 2026 already passed -> Jan 4
+  assert.equal(formatShortDate(nextMonthlyResetMs(4, now)), "04.01");
+
+  // Live resets_at wins over reset_days
+  const live = resolveResetTimestamp({ id: "serpapi", resets_at: "2026-12-23T23:59:59Z", cycle: "monthly" }, now, { serpapi: 5 });
+  assert.equal(live.estimated, false);
+
+  // Urgency thresholds across cycles
+  assert.equal(resetUrgency(now + 30 * 60_000, "5h session", now), "urgent");
+  assert.equal(resetUrgency(now + 90 * 60_000, "5h session", now), "soon");
+  assert.equal(resetUrgency(now + 4 * 3600_000, "5h session", now), "calm");
+
+  assert.equal(resetUrgency(now + 12 * 3600_000, "7d all models", now), "urgent");
+  assert.equal(resetUrgency(now + 2 * 86_400_000, "7d all models", now), "soon");
+  assert.equal(resetUrgency(now + 5 * 86_400_000, "7d all models", now), "calm");
+
+  assert.equal(resetUrgency(now + 2 * 86_400_000, "monthly", now), "urgent");
+  assert.equal(resetUrgency(now + 5 * 86_400_000, "monthly", now), "soon");
+  assert.equal(resetUrgency(now + 15 * 86_400_000, "monthly", now), "calm");
+
+  const wInfo = formatWindowResetInfo({ label: "5h", resets_at: new Date(now + 20 * 60_000).toISOString() }, now);
+  assert.equal(wInfo.urgency, "urgent");
+  assert.match(wInfo.text, /^20m \(\d{2}:\d{2}\)$/);
 });
