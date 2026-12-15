@@ -99,7 +99,7 @@ export async function setPrio(addrs, p) {
     return;
   }
   if (p === "auto") {
-    for (const a of addrs) await hc(["label", a, "prio.src=auto", "prio.hash=", "prio.why=", "prio.override_sent="]);
+    for (const a of addrs) await hc(["label", a, "prio.src=auto", "prio.hash=", "prio.note=", "prio.why=", "prio.override_sent="]);
     await rate(addrs);
     return;
   }
