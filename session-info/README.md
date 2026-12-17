@@ -6,7 +6,7 @@ It follows the focused terminal and shows, for Claude Code, Codex and Antigravit
 
 - **Warnings**: permissions bypassed, context over 60% of the budget, uncommitted work on `main` in the main checkout, hook errors.
 - **Session**: repo and working folder (it follows the agent's `cd`), machine, the first instruction and its date, your last message and the agent's last reply with times, and Claude's recap.
-- **TL;DR** of the last reply (`Stan`, `Czeka (Ty)`, `Rekomendacje`, `Subtaski`). Click a recommendation to copy its letter.
+- **TL;DR** of the last reply (`Stan`, `Czeka (Ty)`, `Rekomendacje`, `Subtaski`). Click a recommendation twice to send its letter to the agent (`hc send`, which will not answer a permission dialog).
 - **Model**: model, effort, context in use against the budget, compactions, permission mode.
 - **Account**: email, organization, plan and config dir (`~/.claude-*` for Claude, `~/.codex` for Codex, `~/.gemini` for Antigravity), and Codex rate limits.
 - **Git**: branch, worktree or main checkout, uncommitted files, ahead/behind, the branch's PR (from `gh`, click to open) and the issue from the branch name.

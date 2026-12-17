@@ -14,6 +14,7 @@ import {
 const MOD = "session-info";
 const POLL_MS = 5000;
 const PR_TTL_MS = 90000;
+const ARM_MS = 5000;
 
 // Whether this copy is on screen: closed panels stay alive, and polling them is waste.
 function has(node) {
@@ -138,6 +139,30 @@ export default class SessionInfo extends View {
     this.loading = false;
   }
 
+  // A recommendation's letter goes to the agent only on a second click within ARM_MS.
+  isArmed(letter) {
+    const a = this.armed;
+    return Boolean(a && a.address === this.address && a.letter === letter && Date.now() - a.at < ARM_MS);
+  }
+
+  pick(letter, cx) {
+    if (!this.isArmed(letter)) {
+      this.armed = { address: this.address, letter, at: Date.now() };
+      cx.notify();
+      cx.timer.after(ARM_MS + 50, (cx) => cx.notify());
+      return;
+    }
+    const address = this.address;
+    this.armed = null;
+    cx.notify();
+    // hc send refuses while the agent shows a dialog, so a letter never answers a permission prompt.
+    hc(["send", address, letter]).then((r) => notify({
+      title: r.code === 0 ? `Sent "${letter}" to ${address}` : `Not sent to ${address}`,
+      body: r.code === 0 ? undefined : clip((r.stderr || r.stdout || "").trim(), 200),
+      level: r.code === 0 ? "success" : "error", timeout: 3000,
+    })).catch((e) => notify({ title: `Not sent to ${address}`, body: String(e?.message ?? e), level: "error", timeout: 3000 }));
+  }
+
   copy(text, what) {
     exec("sh", ["-c", 'printf %s "$1" | (wl-copy || xclip -selection clipboard || pbcopy) >/dev/null 2>&1', "sh", text])
       .then((r) => notify({ title: r.code === 0 ? `Copied ${what}` : "Copy failed", body: r.code === 0 ? clip(text, 120) : "needs wl-copy, xclip or pbcopy", level: r.code === 0 ? "success" : "error", timeout: 2500 }))
@@ -260,11 +285,16 @@ export default class SessionInfo extends View {
       this.kv(t, "State", plain(d.state)),
       this.kv(t, "Waiting", plain(d.waiting), { color: d.waiting && !/^nic\b|^nothing/i.test(d.waiting) ? t.blocked : t.foreground }),
       this.kv(t, "Goal", clip(plain(d.goal), 200)),
-      ...recs.map((r, i) => h_flex().id(`si-rec-${i}`).gap(6).items_start().cursor_pointer().hover((s) => s.bg(t.hover)).rounded(4)
-        .on_click(() => this.copy(r.letter || r.text, "recommendation"))
-        .tooltip("Click to copy the letter")
-        .child(div().w(18).flex_none().font_semibold().text_color(r.best ? t.accent : t.dim).child(r.letter ? `${r.letter})` : "•"))
-        .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.best ? t.foreground : t.muted).child(plain(r.text)))),
+      ...recs.map((r, i) => {
+        const armed = this.isArmed(r.letter);
+        const row = h_flex().id(`si-rec-${i}`).gap(6).items_start().rounded(4)
+          .child(div().w(18).flex_none().font_semibold().text_color(armed || r.best ? t.accent : t.dim).child(r.letter ? `${r.letter})` : "•"))
+          .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.best ? t.foreground : t.muted).child(plain(r.text)))
+          .when(armed, (el) => el.child(div().flex_none().text_color(t.accent).child("send?")));
+        return r.letter ? row.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.pick(r.letter, cx))
+          .tooltip(`Click twice to send "${r.letter}" to the agent`) : row;
+      }),
       info.away?.text && (info.away.ts ?? 0) > (info.last_user?.ts ?? 0) ? this.quote(t, info.away, "Recap", now) : null,
     ];
     return this.section(t, "tldr", "TL;DR", "", rows);
