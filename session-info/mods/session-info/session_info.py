@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import time
 
@@ -597,7 +598,7 @@ def common_out(acc):
 
 
 def info(app, pid, cwd, argv):
-    out = {"app": app, "cwd": cwd, "transcript": None, "git": None, "now": int(time.time() * 1000)}
+    out = {"app": app, "cwd": cwd, "transcript": None, "git": None, "host": socket.gethostname(), "now": int(time.time() * 1000)}
     if app == "claude-code" and pid:
         cfg, meta, path = claude_session(pid, argv)
         acc = parse_incremental(path, "claude", claude_acc, claude_feed) if path else None

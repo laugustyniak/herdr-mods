@@ -8,7 +8,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, focused, panes, layout, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
 import {
   ago, span, when, tokens, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes,
-  planLine, limitsLine, clip, plain, todoItems, isBypass, APPS, DEFAULT_BUDGET, WARN_AT,
+  planLine, limitsLine, clip, plain, todoItems, hostLine, isBypass, APPS, DEFAULT_BUDGET, WARN_AT,
 } from "./model.js";
 
 const MOD = "session-info";
@@ -238,6 +238,7 @@ export default class SessionInfo extends View {
     const machine = machineOf(this.address);
     const where = info.git ? `${info.git.repo}` : tilde(info.cwd, home());
     return this.section(t, "session", "Session", machine ?? "", [
+      this.kv(t, "Host", hostLine(info.host, machine)),
       this.kv(t, "Repo", where, { tip: info.cwd }),
       info.git ? this.kv(t, "Folder", tilde(info.cwd, home()), { color: t.muted }) : null,
       info.transcript_guess ? div().text_color(t.working).whitespace_normal().child("Transcript matched by folder only: another Codex session here may be the one shown.") : null,

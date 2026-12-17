@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ago, span, when, tokens, priceFor, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes, planLine, limitsLine, clip, todoItems } from "../mods/session-info/model.js";
+import { hostLine, ago, span, when, tokens, priceFor, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes, planLine, limitsLine, clip, todoItems } from "../mods/session-info/model.js";
 
 const PRICES = { "claude-opus-5": { input: 5, cache_write_5m: 6.25, cache_write_1h: 10, cache_read: 0.5, output: 25 },
   "claude-opus-5-5": { input: 4, cache_write_5m: 5, cache_write_1h: 8, cache_read: 0.2, output: 20 } };
@@ -83,4 +83,11 @@ test("todoItems prefers the agent's list, else TL;DR subtasks", () => {
   assert.deepEqual(todoItems({ tldr: { subtasks: "- helper: done\n- **UI**: in progress" } }),
     [{ text: "helper: done", done: true, active: false }, { text: "UI: in progress", done: false, active: true }]);
   assert.deepEqual(todoItems({}), []);
+});
+
+test("hostLine names the host and marks this computer", () => {
+  assert.equal(hostLine("ws", null), "ws (this computer)");
+  assert.equal(hostLine("lukasz-ws", "lukasz-ws"), "lukasz-ws");
+  assert.equal(hostLine("gpu01", "box"), "gpu01 (herdr: box)");
+  assert.equal(hostLine(null, "box"), "box");
 });

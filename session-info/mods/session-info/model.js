@@ -172,3 +172,10 @@ export function todoItems(info) {
     active: /\b(in progress|w toku)\b/i.test(l),
   }));
 }
+
+// "workstation (this computer)" or "box" with the herdr machine name when it differs from the hostname.
+export function hostLine(host, machine) {
+  if (!machine) return host ? `${host} (this computer)` : "this computer";
+  if (!host || host === machine) return machine;
+  return `${host} (herdr: ${machine})`;
+}

@@ -255,6 +255,7 @@ def test_runs_as_python_c_source(tmp_path):
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert out["app"] == "antigravity" and out["git"] is None
+    assert out["host"]
 
 
 def test_odd_entries_never_raise():
