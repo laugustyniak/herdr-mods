@@ -1,0 +1,41 @@
+# Session Info
+
+A right-side panel that describes the focused agent session, so you can switch between many sessions without scrolling back through any of them.
+
+It follows the focused terminal and shows, for Claude Code, Codex and Antigravity:
+
+- **Warnings**: permissions bypassed, context over 60% of the budget, uncommitted work on `main` in the main checkout, hook errors.
+- **Session**: repo and working folder (it follows the agent's `cd`), machine, the first instruction and its date, your last message and the agent's last reply with times, and Claude's recap.
+- **TL;DR** of the last reply (`Stan`, `Czeka (Ty)`, `Rekomendacje`, `Subtaski`). Click a recommendation to copy its letter.
+- **Model**: model, effort, context in use against the budget, compactions, permission mode.
+- **Account**: email, organization, plan and config dir (`~/.claude-*` for Claude, `~/.codex` for Codex, `~/.gemini` for Antigravity), and Codex rate limits.
+- **Git**: branch, worktree or main checkout, uncommitted files, ahead/behind, the branch's PR (from `gh`, click to open) and the issue from the branch name.
+- **Time & cost**: start, duration, your turns, tool calls, idle time, tokens, and the API-equivalent cost of the main thread.
+- **Skills & agents**: skills and subagents used (hover for how many are available), MCP servers, background tasks still running.
+- **Files changed** by the agent (click to copy the path), its **Todo** list or TL;DR subtasks, and the **resume** command (click to copy).
+
+Antigravity keeps its conversations in protobufs, so for it the panel shows status, account and git only.
+
+## How it works
+
+`session_info.py` reads the session's transcript (Claude Code `~/.claude*/projects/*/<session>.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`) and prints one JSON object. The mod sends it with `python3 -c` to the machine the session runs on, so remote sessions work, and only draws the result. The helper caches what it has parsed in `~/.cache/herdr-session-info/` and reads only the bytes added since, so a refresh takes about 0.1 s even for a 50 MB transcript. The panel refreshes every 5 s while it is on screen, and asks GitHub for a branch's PR at most every 90 s.
+
+## Settings (block props)
+
+| Prop | Default | What it does |
+|---|---|---|
+| `contextBudget` | `500000` | tokens that count as 100% of Claude's context (Codex uses its own window) |
+| `address` | none | pin the panel to one agent (`t1z6`, `machine/t6k`) instead of following focus |
+
+Prices for the cost estimate are in `prices.json`, copied from the Claude pricing page on 2026-12-17.
+
+## Requirements
+
+`python3` on every machine with sessions, `git`, and `gh` (logged in) for PR state. Copying uses `wl-copy`, `xclip` or `pbcopy`.
+
+## Tests
+
+```sh
+python3 -m pytest session-info/tests
+node --test session-info/tests/model.test.js
+```

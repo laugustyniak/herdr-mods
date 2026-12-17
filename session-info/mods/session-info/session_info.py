@@ -23,7 +23,7 @@ import re
 import subprocess
 import time
 
-VERSION = 5
+VERSION = 6
 HOME = os.path.expanduser("~")
 CACHE = os.environ.get("HERDR_SESSION_INFO_CACHE", os.path.join(HOME, ".cache", "herdr-session-info"))
 LIMIT_FILES = 200
@@ -156,7 +156,7 @@ def claude_acc():
         "permission": None, "away": None, "compactions": 0, "hook_errors": 0, "hook_error": None,
         "cur_id": None, "cur_usage": None, "cur_model": None, "usage": {}, "context": None,
         "skills": {}, "agents": [], "open": {}, "files": [], "todos": None, "tools": 0,
-        "skills_available": None, "agents_available": [], "mcp": [], "owner": None,
+        "skills_available": None, "agents_available": [], "mcp": [], "owner": None, "cwd": None,
     }
 
 
@@ -226,6 +226,8 @@ def claude_feed(acc, e):
     if ts and not e.get("isSidechain"):
         acc["first_ts"] = acc["first_ts"] or ts
         acc["last_ts"] = ts
+        if e.get("cwd"):
+            acc["cwd"] = e["cwd"]  # the agent's working folder moves with its `cd`s
     if t == "permission-mode":
         acc["permission"] = e.get("permissionMode")
     elif t == "ai-title":
@@ -391,9 +393,9 @@ def tldr(text):
             cur = None
     recs = []
     for line in out.get("recs", "").splitlines():
-        m = re.match(r"^\s*[-*]?\s*\(?([a-e])[).]\s*(.*)$", line)
+        m = re.match(r"^\s*[-*]?\s*\**\(?([a-e])\)?[).:]?\**\s+(.*)$", line)
         if m:
-            text = re.sub(r"\*\*\(?polecane\)?\*\*|\(polecane\)", "", m.group(2)).replace("**", "").strip()
+            text = re.sub(r"\*\*\(?polecane\)?\*\*|\(polecane\)", "", m.group(2)).replace("**", "").strip().lstrip(":").strip()
             recs.append({"letter": m.group(1), "text": clip(text, 240), "best": "polecane" in m.group(2)})
     if recs:
         out["recs"] = recs
@@ -580,6 +582,8 @@ def info(app, pid, cwd, argv):
             acc = parse_incremental(path, "claude", claude_acc, claude_feed)
             out["transcript"] = path
             out.update(common_out(acc))
+            if acc.get("cwd") and acc["cwd"] != cwd and os.path.isdir(acc["cwd"]):
+                out["cwd"], out["git"] = acc["cwd"], git_info(acc["cwd"])
             out["account"] = claude_account(cfg, acc.get("owner"))
             out["title"] = out.get("title") or acc.get("title")
             open_tasks = [dict(v, id=k) for k, v in acc["open"].items()]

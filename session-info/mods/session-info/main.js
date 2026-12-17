@@ -1,0 +1,359 @@
+// Session Info: what the focused agent session is. Where it runs, what it was asked and
+// when, who it runs as, its model, context and cost, its git state, what it changed and
+// what is still running. The words come from the session's transcript, read on the
+// session's machine by session_info.py (sent with `python3 -c`); this file only draws.
+
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { agents, focused, panes, layout, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
+import {
+  ago, span, when, tokens, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes,
+  planLine, limitsLine, clip, plain, todoItems, isBypass, APPS, DEFAULT_BUDGET, WARN_AT,
+} from "./model.js";
+
+const MOD = "session-info";
+const POLL_MS = 5000;
+const PR_TTL_MS = 90000;
+
+// Whether this copy is on screen: closed panels stay alive, and polling them is waste.
+function has(node) {
+  return node?.content?.mod === MOD || (node?.children ?? []).some(has);
+}
+function showing(node) {
+  if (node?.content?.mod === MOD) return true;
+  return (node?.children ?? []).some((c) => !c.hidden && (node.type !== "stack" || node.active === c.id) && showing(c));
+}
+const visible = () => props()?.overlay || panes().some((p) => p.mod === MOD) || !has(layout()) || showing(layout());
+
+// The agent to describe: the focused terminal when it runs one, else the agent an agent
+// block shows, else the agent marked focused.
+// props.address pins a copy to one agent instead.
+function target() {
+  const f = focused();
+  const list = agents();
+  const pin = props()?.address;
+  if (pin) return list.find((a) => a.address === pin) ?? { address: pin, app: null, status: null };
+  return list.find((a) => a.address === f?.terminal) ?? list.find((a) => a.address === f?.agent) ?? list.find((a) => a.focused) ?? null;
+}
+
+export default class SessionInfo extends View {
+  init(_props, cx) {
+    this.address = null;
+    this.info = null;
+    this.live = null; // hc get: status, foreground
+    this.error = null;
+    this.loading = false;
+    this.pr = {}; // "owner/repo#branch" -> { at, pr }
+    this.closed = JSON.parse(localStorage.getItem("closed") || "{}");
+    this.budget = Number(props()?.contextBudget) || DEFAULT_BUDGET;
+    this.prices = {};
+    this.src = null;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      const dir = `${appHome()}/mods/${MOD}`;
+      this.src = await readTextFile(`${dir}/session_info.py`);
+      try { this.prices = JSON.parse((await readTextFile(`${dir}/prices.json`)) || "{}").models ?? {}; } catch { this.prices = {}; }
+      this.refresh(cx);
+    });
+    cx.timer.every(POLL_MS, (cx) => {
+      if (win()?.visible === false || !visible()) return;
+      this.refresh(cx);
+    });
+  }
+
+  refresh(cx) {
+    const a = target();
+    if (!a) return;
+    if (a.address !== this.address) this.retarget(a.address);
+    if (!this.src || this.loading) return;
+    const address = a.address;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const g = await hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
+        const fg = g?.foreground ?? {};
+        const app = g?.status?.app ?? a.app ?? "";
+        const r = await exec("python3", ["-c", this.src, "--app", app, "--pid", String(fg.pid ?? 0), "--cwd", fg.cwd ?? g?.cwd ?? "",
+          "--argv", JSON.stringify(fg.argv ?? [])], { on: machineOf(address), timeout: 30000 });
+        if (address !== this.address) return; // focus moved on while this ran
+        if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
+        this.info = JSON.parse(r.stdout);
+        this.live = g;
+        this.error = null;
+        await this.fetchPr(this.info.git);
+      } catch (e) {
+        if (address === this.address) this.error = String(e?.message ?? e);
+      } finally {
+        this.loading = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The branch's pull request, from the local gh, at most once per PR_TTL_MS per branch.
+  async fetchPr(git) {
+    if (!git?.github || !git.branch) return;
+    const key = `${git.github}#${git.branch}`;
+    const hit = this.pr[key];
+    if (hit && Date.now() - hit.at < PR_TTL_MS) return;
+    this.pr[key] = { at: Date.now(), pr: hit?.pr ?? null };
+    const r = await exec("gh", ["pr", "view", git.branch, "--repo", git.github, "--json", "number,state,isDraft,url,reviewDecision,mergeStateStatus,title"], { timeout: 20000 })
+      .catch(() => null);
+    this.pr[key] = { at: Date.now(), pr: r?.code === 0 ? JSON.parse(r.stdout) : null };
+  }
+
+  // A new session to describe: forget the old one's data; a fetch still running for it is dropped.
+  retarget(address) {
+    this.address = address;
+    this.info = null;
+    this.live = null;
+    this.error = null;
+    this.loading = false;
+  }
+
+  copy(text, what) {
+    exec("sh", ["-c", 'printf %s "$1" | (wl-copy 2>/dev/null || xclip -selection clipboard 2>/dev/null || pbcopy)', "sh", text])
+      .then((r) => notify({ title: r.code === 0 ? `Copied ${what}` : "Copy failed", body: r.code === 0 ? clip(text, 120) : "needs wl-copy, xclip or pbcopy", level: r.code === 0 ? "success" : "error", timeout: 2500 }))
+      .catch(() => {});
+  }
+
+  open(url) {
+    exec(win()?.platform === "macos" ? "open" : "xdg-open", [url]).catch(() => {});
+  }
+
+  toggle(id, cx) {
+    this.closed[id] = !this.closed[id];
+    localStorage.setItem("closed", JSON.stringify(this.closed));
+    cx.notify();
+  }
+
+  render(cx) {
+    const t = theme();
+    const a = target();
+    if ((a?.address ?? null) !== this.address) {
+      this.retarget(a?.address ?? null);
+      if (!checking() && cx?.spawn) this.refresh(cx);
+    }
+    const root = v_flex().id("si-root").size_full().bg(t.chrome ?? t.surface).text_size(12).text_color(t.foreground);
+    if (!a) return root.p(14).child(div().text_color(t.muted).child("No agent focused. Focus a Claude Code, Codex or Antigravity terminal."));
+    const body = v_flex().id("si-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(14).gap(2);
+    body.child(this.header(t, a));
+    const info = this.info;
+    if (!info) {
+      body.child(div().py(10).text_color(this.error ? t.blocked : t.muted).whitespace_normal()
+        .child(this.error ? `Could not read the session: ${this.error}` : "Reading the session…"));
+      return root.child(body);
+    }
+    const now = info.now ? Math.max(info.now, Date.now()) : Date.now();
+    for (const w of warnings(info, this.budget)) {
+      body.child(div().mt(6).px(8).py(5).rounded(6).bg(w.level === "error" ? t.blocked : t.working).text_color(t.background)
+        .font_semibold().whitespace_normal().child(w.text));
+    }
+    body.children([
+      this.sessionSection(t, info, now), this.tldrSection(t, info, now), this.modelSection(t, info),
+      this.accountSection(t, info), this.gitSection(t, info), this.timeSection(t, info, now),
+      this.toolsSection(t, info, now), this.filesSection(t, info), this.todoSection(t, info), this.idSection(t, info),
+    ].filter(Boolean));
+    if (this.error) body.child(div().mt(8).text_color(t.dim).whitespace_normal().child(`Last refresh failed: ${clip(this.error, 160)}`));
+    return root.child(body);
+  }
+
+  // --- pieces -------------------------------------------------------------------
+
+  header(t, a) {
+    const status = this.live?.status?.state ?? a.status;
+    const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[status] ?? t.unknown ?? t.dim;
+    const title = this.info?.title || a.title || a.tab_name || a.address;
+    const msg = this.live?.status?.msg;
+    return v_flex().pt(12).pb(6).gap(3)
+      .child(h_flex().gap(6).items_center()
+        .child(div().w(8).h(8).rounded(4).bg(color).flex_none())
+        .child(div().flex_1().min_w(0).font_semibold().text_size(13).truncate().child(title).tooltip(title)))
+      .child(h_flex().gap(6).text_color(t.muted).text_size(11)
+        .child(div().child(APPS[this.info?.app ?? a.app] ?? a.app ?? "terminal"))
+        .child(div().text_color(t.dim).child(`${status ?? ""} · ${a.address}`)))
+      .when(Boolean(msg), (el) => el.child(div().text_color(t.dim).text_size(11).whitespace_normal().child(clip(msg, 140))));
+  }
+
+  section(t, id, title, right, rows) {
+    rows = rows.filter(Boolean);
+    if (!rows.length) return null;
+    const shut = Boolean(this.closed[id]);
+    const head = h_flex().id(`si-h-${id}`).mt(10).py(3).gap(6).items_center().cursor_pointer()
+      .hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => this.toggle(id, cx))
+      .child(div().text_color(t.dim).text_size(10).child(shut ? "▸" : "▾"))
+      .child(div().font_semibold().text_size(11).text_color(t.muted).child(title.toUpperCase()))
+      .child(div().flex_1().h(1).bg(t.border))
+      .when(Boolean(right), (el) => el.child(div().text_size(11).text_color(t.dim).child(right)));
+    const box = v_flex().child(head);
+    if (!shut) box.child(v_flex().gap(4).pt(2).children(rows));
+    return box;
+  }
+
+  kv(t, label, value, opts = {}) {
+    if (value == null || value === "") return null;
+    const v = div().flex_1().min_w(0).whitespace_normal().text_color(opts.color ?? t.foreground).child(String(value));
+    if (opts.tip) v.tooltip(opts.tip);
+    return h_flex().gap(8).items_start()
+      .child(div().w(70).flex_none().text_color(t.dim).child(label))
+      .child(opts.id ? v.id(opts.id).cursor_pointer().hover((s) => s.text_color(t.accent)).on_click(opts.click) : v);
+  }
+
+  quote(t, msg, label, now) {
+    if (!msg?.text) return null;
+    return v_flex().gap(1)
+      .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().child(label)).child(div().child(`${when(msg.ts, now)} · ${ago(msg.ts, now)} ago`)))
+      .child(div().id(`si-q-${label}`).whitespace_normal().text_color(t.foreground).child(clip(plain(msg.text), 260)).tooltip(clip(msg.text, 1500)));
+  }
+
+  sessionSection(t, info, now) {
+    const machine = machineOf(this.address);
+    const where = info.git ? `${info.git.repo}` : tilde(info.cwd, home());
+    return this.section(t, "session", "Session", machine ?? "", [
+      this.kv(t, "Repo", where, { tip: info.cwd }),
+      info.git ? this.kv(t, "Folder", tilde(info.cwd, home()), { color: t.muted }) : null,
+      this.quote(t, info.first, "First ask", now),
+      info.goal && info.goal.text !== info.first?.text ? this.quote(t, info.goal, "Goal", now) : null,
+      info.last_user && ![info.first?.text, info.goal?.text].includes(info.last_user.text) ? this.quote(t, info.last_user, "Last from you", now) : null,
+      this.quote(t, info.last_agent, "Last from agent", now),
+      !info.transcript && info.app === "antigravity" ? div().text_color(t.dim).whitespace_normal().child("Antigravity keeps its conversation in protobufs; only status and account are shown.") : null,
+      !info.transcript && info.app !== "antigravity" ? div().text_color(t.dim).whitespace_normal().child("No transcript found for this process.") : null,
+    ]);
+  }
+
+  tldrSection(t, info, now) {
+    const d = info.tldr ?? {};
+    const recs = Array.isArray(d.recs) ? d.recs : [];
+    const rows = [
+      this.kv(t, "State", plain(d.state)),
+      this.kv(t, "Waiting", plain(d.waiting), { color: d.waiting && !/^nic\b|^nothing/i.test(d.waiting) ? t.blocked : t.foreground }),
+      this.kv(t, "Goal", clip(plain(d.goal), 200)),
+      ...recs.map((r, i) => h_flex().id(`si-rec-${i}`).gap(6).items_start().cursor_pointer().hover((s) => s.bg(t.hover)).rounded(4)
+        .on_click(() => this.copy(r.letter || r.text, "recommendation"))
+        .tooltip("Click to copy the letter")
+        .child(div().w(18).flex_none().font_semibold().text_color(r.best ? t.accent : t.dim).child(r.letter ? `${r.letter})` : "•"))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.best ? t.foreground : t.muted).child(plain(r.text)))),
+      info.away?.text ? this.quote(t, info.away, "Recap", now) : null,
+    ];
+    return this.section(t, "tldr", "TL;DR", "", rows);
+  }
+
+  modelSection(t, info) {
+    const c = contextShare(info, this.budget);
+    return this.section(t, "model", "Model", "", [
+      this.kv(t, "Model", info.model),
+      this.kv(t, "Effort", info.effort),
+      c ? this.contextBar(t, c) : null,
+      this.kv(t, "Compacted", info.compactions ? `${info.compactions}×` : null),
+      this.kv(t, "Permission", info.permission, { color: isBypass(info) ? t.blocked : t.foreground }),
+    ]);
+  }
+
+  contextBar(t, c) {
+    const pct = Math.min(1, c.share);
+    const color = c.share >= 0.8 ? t.blocked : c.share >= WARN_AT ? t.working : t.done;
+    const width = Math.max(0, (this.width ?? 260) - 24);
+    return v_flex().gap(2).id("si-ctx").on_size_change((size, cx) => {
+      if (Math.abs((this.width ?? 0) - size.width - 24) > 4) { this.width = size.width + 24; cx.notify(); }
+    })
+      .child(h_flex().justify_between().text_color(t.dim).text_size(11)
+        .child(div().child("Context")).child(div().child(`${tokens(c.used)} / ${tokens(c.of)} · ${Math.round(c.share * 100)}%`)))
+      .child(div().w_full().h(5).rounded(3).bg(t.border).child(div().h(5).rounded(3).bg(color).w(Math.max(2, Math.round(width * pct)))));
+  }
+
+  accountSection(t, info) {
+    const acc = info.account;
+    if (!acc) return null;
+    return this.section(t, "account", "Account", APPS[info.app] ?? "", [
+      this.kv(t, "Email", acc.email),
+      this.kv(t, "Plan", planLine(acc)),
+      this.kv(t, "Config", acc.config_dir, { color: t.muted }),
+      this.kv(t, "Limits", limitsLine(info.limits)),
+    ]);
+  }
+
+  gitSection(t, info) {
+    const g = info.git;
+    if (!g) return null;
+    const pr = this.pr[`${g.github}#${g.branch}`]?.pr;
+    const prText = pr ? `#${pr.number} ${pr.isDraft ? "draft" : pr.state.toLowerCase()}${pr.reviewDecision ? ` · ${pr.reviewDecision.toLowerCase().replace(/_/g, " ")}` : ""}${pr.mergeStateStatus && pr.state === "OPEN" ? ` · ${pr.mergeStateStatus.toLowerCase()}` : ""}` : null;
+    const sync = g.ahead == null ? "no upstream" : `↑${g.ahead} ↓${g.behind}`;
+    return this.section(t, "git", "Git", g.worktree ? "worktree" : "main checkout", [
+      this.kv(t, "Branch", g.branch ?? "(detached)", { color: !g.worktree && ["main", "master", "develop"].includes(g.branch) ? t.working : t.foreground }),
+      this.kv(t, "Changes", `${g.dirty} uncommitted · ${sync}`),
+      prText ? this.kv(t, "PR", prText, { id: "si-pr", click: () => this.open(pr.url), tip: pr.title, color: pr.state === "OPEN" ? t.done : t.muted }) : null,
+      g.issue && g.github ? this.kv(t, "Issue", `#${g.issue}`, { id: "si-issue", click: () => this.open(`https://github.com/${g.github}/issues/${g.issue}`), tip: `${g.github}#${g.issue}` }) : null,
+    ]);
+  }
+
+  timeSection(t, info, now) {
+    if (!info.first_ts) return null;
+    const c = cost(info.usage, this.prices);
+    const tot = totals(info.usage);
+    const cu = info.codex_usage;
+    return this.section(t, "time", "Time & cost", "", [
+      this.kv(t, "Started", `${when(info.first_ts, now)} · ${span(now - info.first_ts)} ago`),
+      this.kv(t, "Turns", info.user_turns != null ? `${info.user_turns} from you · ${info.tools ?? 0} tool calls` : null),
+      this.kv(t, "Idle", info.last_ts ? `${ago(info.last_ts, now)} since last entry` : null),
+      info.usage ? this.kv(t, "Tokens", `in ${tokens(tot.input)} · out ${tokens(tot.output)} · cache ${tokens(tot.cache_read)} read, ${tokens(tot.cache_write)} write`) : null,
+      cu ? this.kv(t, "Tokens", `in ${tokens(cu.input_tokens)} (${tokens(cu.cached_input_tokens)} cached) · out ${tokens(cu.output_tokens)}`) : null,
+      info.usage ? this.kv(t, "Cost", `$${c.total.toFixed(2)}${c.known ? "" : "+"}`, { tip: "API-equivalent price of the main thread, subagents not included. A subscription does not pay this." }) : null,
+    ]);
+  }
+
+  toolsSection(t, info, now) {
+    if (!info.transcript) return null;
+    const skills = ranked(info.skills);
+    const types = agentTypes(info.agents);
+    const bg = info.background ?? [];
+    const rows = [
+      this.kv(t, "Skills", skills.length ? skills.map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ") : "none used",
+        { tip: info.skills_available != null ? `${info.skills_available} available` : undefined }),
+      this.kv(t, "Subagents", types.length ? `${info.agents_total}: ${types.map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ")}` : "none",
+        { tip: info.agents_available ? `${info.agents_available} types available` : undefined }),
+      info.mcp ? this.kv(t, "MCP", `${info.mcp.length} servers`, { tip: info.mcp.join("\n") }) : null,
+      ...bg.map((b, i) => h_flex().id(`si-bg-${i}`).gap(6).items_start()
+        .child(div().w(70).flex_none().text_color(t.working).child(i === 0 ? "Running" : ""))
+        .child(div().flex_1().min_w(0).whitespace_normal().child(`${b.kind}: ${b.desc ?? ""}`))
+        .child(div().flex_none().text_color(t.dim).child(ago(b.ts, now)))),
+      info.hook_error ? this.kv(t, "Hook error", clip(info.hook_error, 200), { color: t.blocked }) : null,
+    ];
+    const right = [skills.length && `${skills.length} skills`, info.agents_total && `${info.agents_total} agents`, bg.length && `${bg.length} running`].filter(Boolean).join(" · ");
+    return this.section(t, "tools", "Skills & agents", right, rows);
+  }
+
+  filesSection(t, info) {
+    const files = info.files ?? [];
+    if (!files.length) return null;
+    const top = info.git?.top;
+    return this.section(t, "files", "Files changed", String(info.files_total), files.slice(0, 15).map((f, i) => {
+      const p = splitPath(f, top);
+      return h_flex().id(`si-f-${i}`).gap(6).cursor_pointer().hover((s) => s.bg(t.hover)).rounded(4)
+        .on_click(() => this.copy(f, "path")).tooltip(`${f}\nClick to copy the path`)
+        .child(div().flex_none().child(p.name))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(tilde(p.dir, home())));
+    }).concat(files.length > 15 ? [div().text_color(t.dim).child(`+${files.length - 15} more`)] : []));
+  }
+
+  todoSection(t, info) {
+    const items = todoItems(info);
+    if (!items.length) return null;
+    const done = items.filter((x) => x.done).length;
+    return this.section(t, "todo", "Todo", `${done}/${items.length}`, items.map((x) => h_flex().gap(6).items_start()
+      .child(div().w(14).flex_none().text_color(x.done ? t.done : x.active ? t.working : t.dim).child(x.done ? "✓" : x.active ? "▸" : "○"))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(x.done ? t.muted : t.foreground).child(clip(x.text, 160)))));
+  }
+
+  idSection(t, info) {
+    if (!info.session_id && !info.resume) return null;
+    return this.section(t, "id", "Resume", "", [
+      this.kv(t, "Session", info.session_id, { color: t.muted, id: "si-sid", click: () => this.copy(info.session_id, "session id"), tip: "Click to copy" }),
+      info.resume ? h_flex().id("si-resume").mt(2).px(8).py(5).rounded(6).bg(t.raised ?? t.hover).cursor_pointer()
+        .hover((s) => s.bg(t.selected ?? t.hover))
+        .on_click(() => this.copy(info.resume, "resume command")).tooltip(info.resume)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(info.resume))
+        .child(div().flex_none().text_color(t.accent).child("copy")) : null,
+    ]);
+  }
+}

@@ -138,6 +138,12 @@ b) Wait for CI
     assert out["recs"][1]["best"] is False
 
 
+def test_tldr_recommendations_in_dash_and_bold_forms():
+    out = si.tldr("**Rekomendacje:**\n- a (polecane): fix billing (~5 min)\n- **b)** wait for CI")
+    assert out["recs"] == [{"letter": "a", "text": "fix billing (~5 min)", "best": True},
+                           {"letter": "b", "text": "wait for CI", "best": False}]
+
+
 def write_lines(path, entries, mode="w"):
     with open(path, mode) as f:
         for e in entries:
@@ -182,6 +188,21 @@ def test_claude_session_resolves_config_dir_and_account(tmp_path, monkeypatch):
     assert out["resume"] == "cd /repo && CLAUDE_CONFIG_DIR=~/.claude-work claude --resume abc"
     assert out["first"]["text"] == "hello" and out["title"] == "Title"
     assert out["permission"] == "bypassPermissions"
+
+
+def test_working_folder_follows_the_transcript(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "HOME", str(tmp_path))
+    monkeypatch.setattr(si, "pid_tree", lambda pid: [pid])
+    monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
+    moved = tmp_path / "repo" / "sub"
+    moved.mkdir(parents=True)
+    cfg = tmp_path / ".claude"
+    (cfg / "sessions").mkdir(parents=True)
+    (cfg / "projects" / "-x").mkdir(parents=True)
+    (cfg / "sessions" / "7.json").write_text(json.dumps({"sessionId": "s7", "cwd": "/start"}))
+    write_lines(cfg / "projects" / "-x" / "s7.jsonl", [dict(human("hi", 1), cwd="/start"), dict(human("there", 2), cwd=str(moved))])
+    out = si.info("claude-code", 7, "/start", [])
+    assert out["cwd"] == str(moved)
 
 
 def codex_entries():
