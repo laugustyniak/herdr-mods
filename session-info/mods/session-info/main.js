@@ -234,7 +234,7 @@ export default class SessionInfo extends View {
         .tooltip("Click to copy the letter")
         .child(div().w(18).flex_none().font_semibold().text_color(r.best ? t.accent : t.dim).child(r.letter ? `${r.letter})` : "•"))
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.best ? t.foreground : t.muted).child(plain(r.text)))),
-      info.away?.text ? this.quote(t, info.away, "Recap", now) : null,
+      info.away?.text && (info.away.ts ?? 0) > (info.last_user?.ts ?? 0) ? this.quote(t, info.away, "Recap", now) : null,
     ];
     return this.section(t, "tldr", "TL;DR", "", rows);
   }
