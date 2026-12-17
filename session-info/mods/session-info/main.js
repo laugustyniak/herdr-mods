@@ -5,14 +5,15 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, panes, layout, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
+import { agents, focused, panes, layout, spaces, run, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
 import {
   ago, span, when, tokens, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes,
-  planLine, limitsLine, clip, plain, todoItems, hostLine, isBypass, APPS, DEFAULT_BUDGET, WARN_AT,
+  planLine, limitsLine, clip, plain, todoItems, hostLine, isBypass, tabName, APPS, DEFAULT_BUDGET, WARN_AT,
 } from "./model.js";
 
 const MOD = "session-info";
 const POLL_MS = 5000;
+const SWEEP_MS = 30000;
 const PR_TTL_MS = 90000;
 const ARM_MS = 5000;
 
@@ -37,6 +38,12 @@ function target() {
   return list.find((a) => a.address === f?.terminal) ?? list.find((a) => a.address === f?.agent) ?? list.find((a) => a.focused) ?? null;
 }
 
+// The agent whose session names each tab: the first one in pane order.
+function leaders() {
+  const seen = new Set();
+  return agents().filter((a) => a.pane && a.tab && !seen.has(a.tab) && seen.add(a.tab));
+}
+
 export default class SessionInfo extends View {
   init(_props, cx) {
     this.address = null;
@@ -48,6 +55,7 @@ export default class SessionInfo extends View {
     this.raw = null; // the last helper output, to skip redraws when nothing changed
     this.pr = {}; // "owner/repo#branch" -> { at, pr }
     try { this.closed = JSON.parse(localStorage.getItem("closed") || "{}") ?? {}; } catch { this.closed = {}; }
+    try { this.named = JSON.parse(localStorage.getItem("tabNames") || "{}") ?? {}; } catch { this.named = {}; } // tab id -> the name we set
     this.budget = Number(props()?.contextBudget) || DEFAULT_BUDGET;
     this.prices = {};
     this.src = null;
@@ -64,10 +72,16 @@ export default class SessionInfo extends View {
       }
       try { this.prices = JSON.parse((await readTextFile(`${dir}/prices.json`)) || "{}").models ?? {}; } catch { this.prices = {}; }
       this.refresh(cx);
+      this.sweep(cx);
     });
     cx.timer.every(POLL_MS, (cx) => {
       if (win()?.visible === false || !visible()) return;
       this.refresh(cx);
+    });
+    // Tab names follow every session's title, also with this panel hidden.
+    cx.timer.every(SWEEP_MS, (cx) => {
+      if (win()?.visible === false) return;
+      this.sweep(cx);
     });
   }
 
@@ -82,11 +96,7 @@ export default class SessionInfo extends View {
     cx.spawn(async (cx) => {
       let changed = false;
       try {
-        const g = await hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
-        const fg = g?.foreground ?? {};
-        const app = g?.status?.app ?? a.app ?? "";
-        const r = await exec("python3", ["-c", this.src, "--app", app, "--pid", String(fg.pid ?? 0), "--cwd", fg.cwd ?? g?.cwd ?? "",
-          "--argv", JSON.stringify(fg.argv ?? [])], { on: machineOf(address), timeout: 30000 });
+        const { g, r } = await this.read(address, a.app);
         if (seq !== this.seq) return; // focus moved on, or a newer request started
         if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
         const out = JSON.parse(r.stdout);
@@ -101,11 +111,49 @@ export default class SessionInfo extends View {
         this.live = g;
         this.error = null;
         this.fetchPr(out.git, cx);
+        if (leaders().some((l) => l.address === address)) this.nameTab(a.tab, out.title);
       } catch (e) {
         if (seq === this.seq) { this.error = String(e?.message ?? e); changed = true; }
       } finally {
         if (seq === this.seq) this.loading = false;
         if (changed) cx.notify();
+      }
+    });
+  }
+
+  // One agent's terminal (hc get) and the helper's answer for its session, run on its machine.
+  async read(address, app) {
+    const g = await hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
+    const fg = g?.foreground ?? {};
+    const r = await exec("python3", ["-c", this.src, "--app", g?.status?.app ?? app ?? "", "--pid", String(fg.pid ?? 0), "--cwd", fg.cwd ?? g?.cwd ?? "",
+      "--argv", JSON.stringify(fg.argv ?? [])], { on: machineOf(address), timeout: 30000 });
+    return { g, r };
+  }
+
+  // Gives a tab its session's title, unless someone else named it (see tabName).
+  nameTab(tabId, title) {
+    const tab = spaces().flatMap((s) => s.tabs).find((t) => t.id === tabId);
+    const name = tab && tabName(tab, title, this.named);
+    if (!name) return;
+    this.named[tabId] = name;
+    localStorage.setItem("tabNames", JSON.stringify(this.named));
+    run("tab.rename", { id: tabId, name });
+  }
+
+  // Every tab's leading agent, one at a time. A pinned copy leaves this to the others.
+  sweep(cx) {
+    if (!this.src || this.sweeping || props()?.address) return;
+    this.sweeping = true;
+    cx.spawn(async () => {
+      try {
+        for (const a of leaders()) {
+          try {
+            const { r } = await this.read(a.address, a.app);
+            if (r.code === 0) this.nameTab(a.tab, JSON.parse(r.stdout).title);
+          } catch { /* that session stays as it is until the next sweep */ }
+        }
+      } finally {
+        this.sweeping = false;
       }
     });
   }
