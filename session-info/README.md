@@ -14,6 +14,8 @@ It follows the focused terminal and shows, for Claude Code, Codex and Antigravit
 - **Skills & agents**: skills and subagents used (hover for how many are available), MCP servers, background tasks still running.
 - **Files changed** by the agent (click to copy the path), its **Todo** list or TL;DR subtasks, and the **resume** command (click to copy).
 
+The panel's title also names the session's tab, so the tab bar tells sessions apart. The focused session's tab follows on every refresh; every other agent's tab follows within 30 s, also while the panel is hidden (not when the mod is out of the layout). A tab someone named keeps its name: only unnamed tabs, or tabs still holding the name the panel gave them, are renamed. Sessions without a title yet (Claude before its first title, Codex, Antigravity) leave their tab alone, and a tab with several agents takes its first agent's title. Claude's title comes from its `ai-title` or a `/rename`.
+
 Antigravity keeps its conversations in protobufs, so for it the panel shows status, account and git only.
 
 ## How it works

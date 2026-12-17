@@ -179,3 +179,11 @@ export function hostLine(host, machine) {
   if (!host || host === machine) return machine;
   return `${host} (herdr: ${machine})`;
 }
+
+// The name to give a tab for its session's title, or null to leave it: no title yet, the
+// same name already, or a name someone else set (`ours`: tab id -> the name this mod set).
+export function tabName(tab, title, ours) {
+  const name = clip(title, 40);
+  if (!name || name === tab.name) return null;
+  return !tab.named || tab.name === ours[tab.id] ? name : null;
+}
