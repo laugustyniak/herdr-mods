@@ -91,8 +91,10 @@ export default class SessionInfo extends View {
         const out = JSON.parse(r.stdout);
         if (out.error) throw new Error(out.error);
         const msg = JSON.stringify(g?.status ?? null);
-        changed = r.stdout !== this.raw || msg !== this.rawStatus || Boolean(this.error);
-        this.raw = r.stdout;
+        const same = r.stdout.replace(/"now": \d+/, ""); // the helper's clock changes on every call
+        changed = same !== this.raw || msg !== this.rawStatus || Boolean(this.error) || Date.now() - (this.drawnAt ?? 0) > 60000;
+        if (changed) this.drawnAt = Date.now(); // relative times ("3m ago") still move once a minute
+        this.raw = same;
         this.rawStatus = msg;
         this.info = out;
         this.live = g;

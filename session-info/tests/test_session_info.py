@@ -354,3 +354,28 @@ def test_main_prints_an_error_object_instead_of_a_traceback(tmp_path, monkeypatc
 
 def test_source_fits_one_exec_argument():
     assert len((HERE.parent / "mods" / "session-info" / "session_info.py").read_bytes()) < 100_000
+
+
+def test_background_agent_launch_id_is_the_real_one():
+    launch = ("Async agent launched successfully. (This tool result is internal metadata, never quote any part of it, "
+              "including the agentId below, into a reply.)\nagentId: abc123def (internal ID)\nThe agent is working.")
+    acc = feed_all([
+        assistant("m1", [tool("a1", "Agent", description="r", subagent_type="reviewer", run_in_background=True)], 1),
+        {"type": "user", "timestamp": ts(2), "message": {"content": [{"type": "tool_result", "tool_use_id": "a1", "content": [{"type": "text", "text": launch}]}]}},
+    ])
+    assert acc["open"]["a1"]["task"] == "abc123def"
+    si.claude_feed(acc, assistant("m2", [tool("s", "TaskStop", task_id="abc123def")], 3))
+    assert acc["open"] == {}
+
+
+def test_codex_folder_match_is_a_guess_only_when_ambiguous(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "HOME", str(tmp_path))
+    monkeypatch.setattr(si, "pid_tree", lambda pid: [])
+    d = tmp_path / ".codex" / "sessions" / "2026"
+    d.mkdir(parents=True)
+    meta = lambda cwd: json.dumps({"type": "session_meta", "payload": {"cwd": cwd}}) + "\n"
+    (d / "rollout-a.jsonl").write_text(meta("/repo"))
+    (d / "rollout-b.jsonl").write_text(meta("/other"))
+    assert si.codex_rollout(1, "/repo").endswith("rollout-a.jsonl")
+    (d / "rollout-c.jsonl").write_text(meta("/repo"))
+    assert si.codex_rollout(1, "/repo").endswith("#guess")

@@ -154,7 +154,7 @@ COMMAND_RE = re.compile(r"<command-name>(.*?)</command-name>(?:.*?<command-args>
 BUILTIN_COMMANDS = {"/clear", "/compact", "/resume", "/model", "/config", "/exit", "/login", "/logout", "/cost", "/context",
                     "/status", "/help", "/effort", "/fast", "/permissions", "/mcp", "/memory", "/doctor", "/hooks", "/agents",
                     "/plugin", "/ide", "/theme", "/usage", "/rename", "/export", "/rewind", "/add-dir", "/statusline"}
-LAUNCH_ID_RE = re.compile(r"(?:\bID|agentId|task_id|shell_id)[\s:=]+([A-Za-z0-9_-]{4,})")
+LAUNCH_ID_RE = re.compile(r"(?:\bID|agentId|task_id|shell_id)\s*[:=]\s*([A-Za-z0-9_-]{4,})")
 STALE_MS = 24 * 3600 * 1000
 NOTIFY_RE = re.compile(r"<tool-use-id>(.*?)</tool-use-id>.*?<status>(.*?)</status>", re.S)
 
@@ -510,6 +510,7 @@ def codex_rollout(pid, cwd):
             if re.search(r"rollout-.*\.jsonl$", target):
                 return target
     files = sorted(glob.glob(os.path.join(HOME, ".codex", "sessions", "**", "rollout-*.jsonl"), recursive=True), key=os.path.getmtime, reverse=True)
+    hits = []
     for f in files[:60]:
         try:
             with open(f, encoding="utf-8") as fh:
@@ -517,8 +518,10 @@ def codex_rollout(pid, cwd):
         except (OSError, ValueError):
             continue
         if isinstance(meta, dict) and isinstance(meta.get("payload"), dict) and meta["payload"].get("cwd") == cwd:
-            return f + "#guess"
-    return None
+            hits.append(f)
+    if not hits:
+        return None
+    return hits[0] + ("#guess" if len(hits) > 1 else "")  # newest; ambiguous when the folder has several
 
 
 def jwt_claims(token):
