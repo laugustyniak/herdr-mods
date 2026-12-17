@@ -173,8 +173,10 @@ export default class SessionInfo extends View {
     }
     const now = info.now ? Math.max(info.now, Date.now()) : Date.now();
     for (const w of warnings(info, this.budget)) {
-      body.child(div().mt(6).px(8).py(5).rounded(6).bg(w.level === "error" ? t.blocked : t.working).text_color(t.background)
-        .font_semibold().whitespace_normal().child(w.text));
+      // Font colour only: a filled banner shouts louder than a warning should.
+      body.child(h_flex().mt(4).gap(6).items_start()
+        .child(div().flex_none().text_color(w.level === "error" ? t.blocked : t.working).child("!"))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_color(w.level === "error" ? t.blocked : t.working).child(w.text)));
     }
     body.children([
       this.sessionSection(t, info, now), this.tldrSection(t, info, now), this.modelSection(t, info),
@@ -281,14 +283,14 @@ export default class SessionInfo extends View {
 
   contextBar(t, c) {
     const pct = Math.min(1, c.share);
-    const color = c.share >= 0.8 ? t.blocked : c.share >= WARN_AT ? t.working : t.done;
+    const color = c.share >= 0.8 ? t.blocked : c.share >= WARN_AT ? t.working : t.dim; // the number, not the bar
     const width = Math.max(0, (this.width ?? 260) - 24);
     return v_flex().gap(2).id("si-ctx").on_size_change((size, cx) => {
       if (Math.abs((this.width ?? 0) - size.width - 24) > 4) { this.width = size.width + 24; cx.notify(); }
     })
       .child(h_flex().justify_between().text_color(t.dim).text_size(11)
-        .child(div().child("Context")).child(div().child(`${tokens(c.used)} / ${tokens(c.of)} · ${Math.round(c.share * 100)}%`)))
-      .child(div().w_full().h(5).rounded(3).bg(t.border).child(div().h(5).rounded(3).bg(color).w(Math.max(2, Math.round(width * pct)))));
+        .child(div().child("Context")).child(div().text_color(color).child(`${tokens(c.used)} / ${tokens(c.of)} · ${Math.round(c.share * 100)}%`)))
+      .child(div().w_full().h(4).rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.accent).w(Math.max(2, Math.round(width * pct)))));
   }
 
   accountSection(t, info) {
