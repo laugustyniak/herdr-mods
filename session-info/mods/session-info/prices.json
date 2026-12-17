@@ -1,0 +1,126 @@
+{
+ "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+ "fetched": "2026-12-17",
+ "models": {
+  "claude-fable-5-2": {
+   "input": 8,
+   "cache_write_5m": 10,
+   "cache_write_1h": 16,
+   "cache_read": 0.2,
+   "output": 40
+  },
+  "claude-mythos-5-2": {
+   "input": 8,
+   "cache_write_5m": 10,
+   "cache_write_1h": 16,
+   "cache_read": 0.2,
+   "output": 40
+  },
+  "claude-fable-5-1": {
+   "input": 10,
+   "cache_write_5m": 12.5,
+   "cache_write_1h": 20,
+   "cache_read": 0.25,
+   "output": 50
+  },
+  "claude-mythos-5-1": {
+   "input": 10,
+   "cache_write_5m": 12.5,
+   "cache_write_1h": 20,
+   "cache_read": 0.25,
+   "output": 50
+  },
+  "claude-fable-5": {
+   "input": 10,
+   "cache_write_5m": 12.5,
+   "cache_write_1h": 20,
+   "cache_read": 1,
+   "output": 50
+  },
+  "claude-mythos-5": {
+   "input": 10,
+   "cache_write_5m": 12.5,
+   "cache_write_1h": 20,
+   "cache_read": 1,
+   "output": 50
+  },
+  "claude-opus-5-5": {
+   "input": 4,
+   "cache_write_5m": 5,
+   "cache_write_1h": 8,
+   "cache_read": 0.2,
+   "output": 20
+  },
+  "claude-opus-5": {
+   "input": 5,
+   "cache_write_5m": 6.25,
+   "cache_write_1h": 10,
+   "cache_read": 0.5,
+   "output": 25
+  },
+  "claude-opus-4-8": {
+   "input": 5,
+   "cache_write_5m": 6.25,
+   "cache_write_1h": 10,
+   "cache_read": 0.5,
+   "output": 25
+  },
+  "claude-opus-4-7": {
+   "input": 5,
+   "cache_write_5m": 6.25,
+   "cache_write_1h": 10,
+   "cache_read": 0.5,
+   "output": 25
+  },
+  "claude-opus-4-6": {
+   "input": 5,
+   "cache_write_5m": 6.25,
+   "cache_write_1h": 10,
+   "cache_read": 0.5,
+   "output": 25
+  },
+  "claude-opus-4-5": {
+   "input": 5,
+   "cache_write_5m": 6.25,
+   "cache_write_1h": 10,
+   "cache_read": 0.5,
+   "output": 25
+  },
+  "claude-sonnet-5-5": {
+   "input": 2,
+   "cache_write_5m": 2.5,
+   "cache_write_1h": 4,
+   "cache_read": 0.1,
+   "output": 10
+  },
+  "claude-sonnet-5": {
+   "input": 2,
+   "cache_write_5m": 2.5,
+   "cache_write_1h": 4,
+   "cache_read": 0.2,
+   "output": 10
+  },
+  "claude-sonnet-4-6": {
+   "input": 3,
+   "cache_write_5m": 3.75,
+   "cache_write_1h": 6,
+   "cache_read": 0.3,
+   "output": 15
+  },
+  "claude-haiku-5-5": {
+   "input": 0.1,
+   "cache_write_5m": 0.125,
+   "cache_write_1h": 0.2,
+   "cache_read": 0.01,
+   "output": 0.5
+  },
+  "claude-haiku-4-5": {
+   "input": 1,
+   "cache_write_5m": 1.25,
+   "cache_write_1h": 2,
+   "cache_read": 0.1,
+   "output": 5
+  }
+ },
+ "notes": "Claude 4.6 and later models (except Claude Haiku 5.5) and Claude Mythos Preview include the full 1M token context window at standard pricing. (A 900k-token request is billed at the same per-token rate as a 9k-token request.) Prompt caching and batch processing discounts apply at standard rates across the full context window. Claude Haiku 5.5 is priced by prompt length: a request whose prompt is over 100,000 tokens pays higher prices. A request’s prompt length counts all of its input tokens, including cache reads and cache writes. Each request is priced on its own: a request over the threshold pays the higher prices even when part of its prompt is a cache hit, and earlier requests keep the prices they were billed at."
+}
