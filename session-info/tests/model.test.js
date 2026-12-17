@@ -101,5 +101,10 @@ test("tabName renames only tabs nobody else named, and only on a change", () => 
   assert.equal(tabName(tab("Fix login", true), "Fix login", { tb1: "Fix login" }), null);
   assert.equal(tabName(tab("2", false), "", {}), null);
   assert.equal(tabName(tab("2", false), null, {}), null);
+  assert.equal(tabName(tab("claude:ai-tax", true), "Issue #1497", {}), "Issue #1497");
+  assert.equal(tabName(tab("claude · AI TAX", true), "Issue #1497", {}), "Issue #1497");
+  assert.equal(tabName(tab("agy:data_stack", true), "Plan", {}), "Plan");
+  assert.equal(tabName(tab("fix: login", true), "Plan", {}), null);
+  assert.equal(tabName(tab("#22 archive fixes", true), "Plan", {}), null);
   assert.equal(tabName(tab("2", false), "  A   very long session title that goes on and on  ", {}), "A very long session title that goes on…");
 });
