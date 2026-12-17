@@ -20,10 +20,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 
-VERSION = 6
+VERSION = 7
 HOME = os.path.expanduser("~")
 CACHE = os.environ.get("HERDR_SESSION_INFO_CACHE", os.path.join(HOME, ".cache", "herdr-session-info"))
 LIMIT_FILES = 200
@@ -32,7 +33,8 @@ LIMIT_FILES = 200
 
 
 def clip(text, n):
-    text = (text or "").strip()
+    text = text if isinstance(text, str) else ("" if text is None else str(text))
+    text = text.strip()
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
@@ -100,6 +102,8 @@ def parse_incremental(path, kind, new_acc, feed):
     cached accumulators stopped. A shrunk or replaced file is parsed from the start."""
     st = os.stat(path)
     key = hashlib.sha1(path.encode()).hexdigest()[:20]
+    with open(path, "rb") as f:
+        head = hashlib.sha1(f.readline(4096)).hexdigest()[:16]  # an in-place rewrite changes the first entry
     cache_path = os.path.join(CACHE, key + ".json")
     cached = read_json(cache_path)
     if (
@@ -107,9 +111,10 @@ def parse_incremental(path, kind, new_acc, feed):
         and cached.get("version") == VERSION
         and cached.get("kind") == kind
         and cached.get("ino") == st.st_ino
+        and cached.get("head") == head
         and cached.get("offset", 0) <= st.st_size
     ):
-        acc, offset = cached["acc"], cached["offset"]
+        acc, offset = cached.get("acc") or new_acc(), cached.get("offset", 0)
     else:
         acc, offset = new_acc(), 0
     if offset < st.st_size:
@@ -125,13 +130,16 @@ def parse_incremental(path, kind, new_acc, feed):
             except ValueError:
                 continue
             if isinstance(entry, dict):
-                feed(acc, entry)
+                try:
+                    feed(acc, entry)
+                except Exception:  # one odd entry must not stop the panel for this session
+                    continue
         offset += end
         try:
-            os.makedirs(CACHE, exist_ok=True)
-            tmp = cache_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"version": VERSION, "kind": kind, "ino": st.st_ino, "offset": offset, "acc": acc}, f)
+            os.makedirs(CACHE, mode=0o700, exist_ok=True)
+            tmp = "%s.%d.tmp" % (cache_path, os.getpid())
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                json.dump({"version": VERSION, "kind": kind, "ino": st.st_ino, "head": head, "offset": offset, "acc": acc}, f)
             os.replace(tmp, cache_path)
         except OSError:
             pass
@@ -141,11 +149,13 @@ def parse_incremental(path, kind, new_acc, feed):
 # --- Claude Code -----------------------------------------------------------------
 
 NOISE_PREFIXES = ("<task-notification>", "<local-command", "<system-reminder>", "<bash-", "Caveat:", "[Request interrupted")
-COMMAND_RE = re.compile(r"<command-name>(.*?)</command-name>.*?(?:<command-args>(.*?)</command-args>)?", re.S)
+COMMAND_RE = re.compile(r"<command-name>(.*?)</command-name>(?:.*?<command-args>(.*?)</command-args>)?", re.S)
 # Session housekeeping, not instructions: never a "first instruction" or a user turn.
 BUILTIN_COMMANDS = {"/clear", "/compact", "/resume", "/model", "/config", "/exit", "/login", "/logout", "/cost", "/context",
                     "/status", "/help", "/effort", "/fast", "/permissions", "/mcp", "/memory", "/doctor", "/hooks", "/agents",
                     "/plugin", "/ide", "/theme", "/usage", "/rename", "/export", "/rewind", "/add-dir", "/statusline"}
+LAUNCH_ID_RE = re.compile(r"(?:\bID|agentId|task_id|shell_id)[\s:=]+([A-Za-z0-9_-]{4,})")
+STALE_MS = 24 * 3600 * 1000
 NOTIFY_RE = re.compile(r"<tool-use-id>(.*?)</tool-use-id>.*?<status>(.*?)</status>", re.S)
 
 
@@ -167,11 +177,12 @@ def human_text(entry):
     origin = entry.get("origin")
     if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
         return None
-    content = (entry.get("message") or {}).get("content")
+    msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+    content = msg.get("content")
     if isinstance(content, list):
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             return None
-        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        content = "\n".join(b.get("text") or "" for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
     if not isinstance(content, str):
         return None
     text = content.strip()
@@ -186,20 +197,24 @@ def human_text(entry):
     return text
 
 
+def num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
 def add_usage(acc, model, usage, sign):
     if not usage:
         return
     t = acc["usage"].setdefault(model or "?", {"input": 0, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "output": 0})
-    cc = usage.get("cache_creation") or {}
+    cc = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
     c1h = cc.get("ephemeral_1h_input_tokens")
     c5m = cc.get("ephemeral_5m_input_tokens")
     if c1h is None and c5m is None:
-        c5m, c1h = usage.get("cache_creation_input_tokens") or 0, 0
-    t["input"] += sign * (usage.get("input_tokens") or 0)
-    t["cache_write_5m"] += sign * (c5m or 0)
-    t["cache_write_1h"] += sign * (c1h or 0)
-    t["cache_read"] += sign * (usage.get("cache_read_input_tokens") or 0)
-    t["output"] += sign * (usage.get("output_tokens") or 0)
+        c5m, c1h = num(usage.get("cache_creation_input_tokens")), 0
+    t["input"] += sign * (num(usage.get("input_tokens")))
+    t["cache_write_5m"] += sign * num(c5m)
+    t["cache_write_1h"] += sign * num(c1h)
+    t["cache_read"] += sign * (num(usage.get("cache_read_input_tokens")))
+    t["output"] += sign * (num(usage.get("output_tokens")))
 
 
 def touch_file(acc, path, ts):
@@ -240,11 +255,11 @@ def claude_feed(acc, e):
             acc["compactions"] += 1
         elif sub == "away_summary":
             acc["away"] = {"text": clip(e.get("content"), 600), "ts": ts}
-        elif sub == "stop_hook_summary" and e.get("hookErrors"):
+        elif sub == "stop_hook_summary" and isinstance(e.get("hookErrors"), list) and e["hookErrors"]:
             acc["hook_errors"] += len(e["hookErrors"])
             acc["hook_error"] = clip(str(e["hookErrors"][-1]), 300)
     elif t == "attachment":
-        a = e.get("attachment") or {}
+        a = e.get("attachment") if isinstance(e.get("attachment"), dict) else {}
         at = a.get("type")
         if at == "skill_listing":
             n = a.get("skillCount")
@@ -270,37 +285,47 @@ def claude_feed(acc, e):
             acc["hook_errors"] += 1
             acc["hook_error"] = clip(a.get("stderr") or a.get("content") or a.get("hookName"), 300)
     elif t == "user" and not e.get("isSidechain"):
-        content = (e.get("message") or {}).get("content")
-        blocks = content if isinstance(content, list) else [{"type": "text", "text": content or ""}]
+        msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+        content = msg.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": content if isinstance(content, str) else ""}]
         for b in blocks:
             if not isinstance(b, dict):
                 continue
-            if b.get("type") == "tool_result" and acc["open"].get(b.get("tool_use_id"), {}).get("fg"):
-                acc["open"].pop(b.get("tool_use_id"), None)
+            if b.get("type") == "tool_result" and b.get("tool_use_id") in acc["open"]:
+                task = acc["open"][b["tool_use_id"]]
+                if task.get("fg"):
+                    acc["open"].pop(b["tool_use_id"], None)
+                else:  # a background launch answers with the id TaskStop will name
+                    content = b.get("content")
+                    if isinstance(content, list):
+                        content = " ".join(x.get("text") or "" for x in content if isinstance(x, dict))
+                    m = LAUNCH_ID_RE.search(content if isinstance(content, str) else "")
+                    if m:
+                        task["task"] = m.group(1)
             text = b.get("text") if b.get("type") == "text" else None
-            if text and "<task-notification>" in text:
+            if isinstance(text, str) and "<task-notification>" in text:
                 close_notified(acc, text)
         text = human_text(e)
         if text:
             user_message(acc, text, ts)
     elif t == "assistant" and not e.get("isSidechain"):
-        m = e.get("message") or {}
+        m = e.get("message") if isinstance(e.get("message"), dict) else {}
         mid, model = m.get("id"), m.get("model")
         if model and model != "<synthetic>":
             acc["model"] = model
         if e.get("effort"):
             acc["effort"] = e["effort"]
-        usage = m.get("usage")
+        usage = m.get("usage") if isinstance(m.get("usage"), dict) else None
         if usage and model != "<synthetic>":
             if mid and mid == acc["cur_id"]:
                 add_usage(acc, acc["cur_model"], acc["cur_usage"], -1)
             add_usage(acc, model, usage, 1)
             acc["cur_id"], acc["cur_usage"], acc["cur_model"] = mid, usage, model
-            acc["context"] = (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
+            acc["context"] = (num(usage.get("input_tokens"))) + (usage.get("cache_creation_input_tokens") or 0) + (num(usage.get("cache_read_input_tokens")))
         for b in m.get("content") or []:
             if not isinstance(b, dict):
                 continue
-            if b.get("type") == "text" and b.get("text", "").strip():
+            if b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
                 prev = acc["last_agent"]
                 text = b["text"].strip()
                 if prev and prev.get("id") == mid and mid:
@@ -318,10 +343,11 @@ def claude_feed(acc, e):
                     acc["open"][tid] = {"kind": "agent", "desc": clip(inp.get("description") or inp.get("subagent_type"), 80), "ts": ts, "fg": not bg}
                 elif (name == "Bash" and inp.get("run_in_background")) or name == "Monitor":
                     acc["open"][tid] = {"kind": "monitor" if name == "Monitor" else "bash", "desc": clip(inp.get("description") or inp.get("command"), 80), "ts": ts, "fg": False}
-                elif name == "TaskStop":
+                elif name in ("TaskStop", "KillShell"):
                     stop = inp.get("task_id") or inp.get("shell_id")
-                    for k in [k for k, v in acc["open"].items() if v.get("task") == stop]:
-                        acc["open"].pop(k)
+                    if stop:
+                        for k in [k for k, v in acc["open"].items() if v.get("task") == stop]:
+                            acc["open"].pop(k)
                 elif name in ("Edit", "Write", "NotebookEdit", "MultiEdit") and (inp.get("file_path") or inp.get("notebook_path")):
                     touch_file(acc, inp.get("file_path") or inp.get("notebook_path"), ts)
                 elif name == "TodoWrite" and isinstance(inp.get("todos"), list):
@@ -417,7 +443,7 @@ def codex_acc():
 
 
 def codex_feed(acc, e):
-    t, p = e.get("type"), e.get("payload") or {}
+    t, p = e.get("type"), e.get("payload") if isinstance(e.get("payload"), dict) else {}
     ts = iso_ms(e.get("timestamp"))
     if ts:
         acc["first_ts"] = acc["first_ts"] or ts
@@ -452,7 +478,7 @@ def codex_feed(acc, e):
     elif t == "event_msg" and pt == "task_complete" and p.get("last_agent_message"):
         acc["last_agent"] = {"full": p["last_agent_message"][-8000:], "ts": ts}
     elif t == "response_item" and pt == "message":
-        text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)).strip()
+        text = "\n".join(b.get("text") for b in p.get("content") or [] if isinstance(b, dict) and isinstance(b.get("text"), str)).strip()
         if p.get("role") == "user" and text:
             if not text.startswith(CODEX_NOISE):
                 user_message(acc, text, ts)
@@ -463,12 +489,14 @@ def codex_feed(acc, e):
         if p.get("name") == "spawn_agent":
             try:
                 args = json.loads(p.get("arguments") or "{}")
-            except ValueError:
+            except (ValueError, TypeError):
                 args = {}
+            args = args if isinstance(args, dict) else {}
             acc["agents"].append({"type": args.get("agent_type") or args.get("name") or "agent", "desc": clip(args.get("task_name") or args.get("message") or args.get("prompt"), 80), "ts": ts, "bg": True})
             acc["agents"] = acc["agents"][-100:]
         if p.get("name") == "apply_patch":
-            for path in re.findall(r"\*\*\* (?:Update|Add) File: (.+)", p.get("input") or p.get("arguments") or ""):
+            patch = p.get("input") or p.get("arguments") or ""
+            for path in re.findall(r"\*\*\* (?:Update|Add) File: (.+)", patch if isinstance(patch, str) else ""):
                 touch_file(acc, path.strip(), ts)
 
 
@@ -488,8 +516,8 @@ def codex_rollout(pid, cwd):
                 meta = json.loads(fh.readline())
         except (OSError, ValueError):
             continue
-        if (meta.get("payload") or {}).get("cwd") == cwd:
-            return f
+        if isinstance(meta, dict) and isinstance(meta.get("payload"), dict) and meta["payload"].get("cwd") == cwd:
+            return f + "#guess"
     return None
 
 
@@ -536,7 +564,7 @@ def git_info(cwd):
         "repo": os.path.basename(os.path.dirname(common)) if common else os.path.basename(top),
         "branch": branch,
         "worktree": len(dirs) > 1 and dirs[0] != dirs[1],
-        "dirty": len(status.splitlines()) if status else 0,
+        "dirty": None if status is None else len(status.splitlines()),
         "behind": int(counts[0]) if len(counts) == 2 else None,
         "ahead": int(counts[1]) if len(counts) == 2 else None,
         "github": slug.group(1) if slug else None,
@@ -566,27 +594,27 @@ def common_out(acc):
 
 
 def info(app, pid, cwd, argv):
-    out = {"app": app, "cwd": cwd, "transcript": None, "git": git_info(cwd), "now": int(time.time() * 1000)}
+    out = {"app": app, "cwd": cwd, "transcript": None, "git": None, "now": int(time.time() * 1000)}
     if app == "claude-code" and pid:
         cfg, meta, path = claude_session(pid, argv)
+        acc = parse_incremental(path, "claude", claude_acc, claude_feed) if path else None
         if cfg:
-            out["account"] = claude_account(cfg, None)
+            out["account"] = claude_account(cfg, (acc or {}).get("owner"))
         if meta:
             out["session_id"] = meta.get("sessionId")
             out["title"] = meta.get("name")
-            resume = "claude --resume %s" % meta.get("sessionId")
+            resume = "claude --resume %s" % shlex.quote(str(meta.get("sessionId")))
             if cfg and cfg != os.path.join(HOME, ".claude"):
-                resume = "CLAUDE_CONFIG_DIR=%s %s" % (cfg.replace(HOME, "~", 1), resume)
-            out["resume"] = "cd %s && %s" % (meta.get("cwd") or cwd, resume)
-        if path:
-            acc = parse_incremental(path, "claude", claude_acc, claude_feed)
+                resume = "CLAUDE_CONFIG_DIR=%s %s" % (shlex.quote(cfg), resume)
+            out["resume"] = "cd %s && %s" % (shlex.quote(meta.get("cwd") or cwd), resume)
+        if acc:
             out["transcript"] = path
             out.update(common_out(acc))
-            if acc.get("cwd") and acc["cwd"] != cwd and os.path.isdir(acc["cwd"]):
-                out["cwd"], out["git"] = acc["cwd"], git_info(acc["cwd"])
-            out["account"] = claude_account(cfg, acc.get("owner"))
+            if acc.get("cwd") and os.path.isdir(acc["cwd"]):
+                out["cwd"] = acc["cwd"]
             out["title"] = out.get("title") or acc.get("title")
-            open_tasks = [dict(v, id=k) for k, v in acc["open"].items()]
+            now = out["now"]
+            open_tasks = [dict(v, id=k) for k, v in acc["open"].items() if now - (v.get("ts") or 0) < STALE_MS]
             out.update({
                 "model": acc["model"], "effort": acc["effort"], "permission": acc["permission"],
                 "compactions": acc["compactions"], "hook_errors": acc["hook_errors"], "hook_error": acc["hook_error"],
@@ -598,9 +626,12 @@ def info(app, pid, cwd, argv):
     elif app == "codex" and pid:
         out["account"] = codex_account()
         path = codex_rollout(pid, cwd)
+        guess = bool(path) and path.endswith("#guess")
+        path = path[: -len("#guess")] if guess else path
         if path:
             acc = parse_incremental(path, "codex", codex_acc, codex_feed)
             out["transcript"] = path
+            out["transcript_guess"] = guess  # matched by folder only: another Codex session there could be it
             out.update(common_out(acc))
             out.update({
                 "session_id": acc["id"], "model": acc["model"], "effort": acc["effort"],
@@ -608,7 +639,7 @@ def info(app, pid, cwd, argv):
                 "bypass": acc["approval"] == "never" and acc["sandbox"] == "danger-full-access",
                 "context_tokens": acc["context"], "context_window": acc["window"], "codex_usage": acc["usage"],
                 "limits": acc["limits"], "goal": acc["goal"],
-                "resume": "cd %s && codex resume %s" % (cwd, acc["id"]) if acc["id"] else None,
+                "resume": "cd %s && codex resume %s" % (shlex.quote(cwd), shlex.quote(acc["id"])) if acc["id"] else None,
             })
             if acc["plan"]:
                 out["account"]["plan"] = acc["plan"]
@@ -616,6 +647,7 @@ def info(app, pid, cwd, argv):
         out["account"] = agy_account()
     if app == "claude-code" and "--dangerously-skip-permissions" in (argv or []):
         out["permission"] = out.get("permission") or "bypassPermissions"
+    out["git"] = git_info(out["cwd"])  # once, for the folder the agent works in now
     return out
 
 
@@ -630,7 +662,11 @@ def main():
         argv = json.loads(a.argv)
     except ValueError:
         argv = []
-    print(json.dumps(info(a.app, a.pid, a.cwd, argv), ensure_ascii=False))
+    try:
+        out = info(a.app, a.pid, a.cwd, argv)
+    except Exception as exc:  # the panel shows this instead of a traceback
+        out = {"app": a.app, "cwd": a.cwd, "error": "%s: %s" % (type(exc).__name__, exc)}
+    print(json.dumps(out, ensure_ascii=False))
 
 
 if __name__ == "__main__":

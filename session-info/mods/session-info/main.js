@@ -42,16 +42,25 @@ export default class SessionInfo extends View {
     this.info = null;
     this.live = null; // hc get: status, foreground
     this.error = null;
+    this.seq = 0; // the newest request; older answers are dropped
     this.loading = false;
+    this.raw = null; // the last helper output, to skip redraws when nothing changed
     this.pr = {}; // "owner/repo#branch" -> { at, pr }
-    this.closed = JSON.parse(localStorage.getItem("closed") || "{}");
+    try { this.closed = JSON.parse(localStorage.getItem("closed") || "{}") ?? {}; } catch { this.closed = {}; }
     this.budget = Number(props()?.contextBudget) || DEFAULT_BUDGET;
     this.prices = {};
     this.src = null;
     if (checking()) return;
     cx.spawn(async (cx) => {
       const dir = `${appHome()}/mods/${MOD}`;
-      this.src = await readTextFile(`${dir}/session_info.py`);
+      try {
+        this.src = await readTextFile(`${dir}/session_info.py`);
+        if (!this.src) throw new Error(`${dir}/session_info.py is missing`);
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        cx.notify();
+        return;
+      }
       try { this.prices = JSON.parse((await readTextFile(`${dir}/prices.json`)) || "{}").models ?? {}; } catch { this.prices = {}; }
       this.refresh(cx);
     });
@@ -67,43 +76,59 @@ export default class SessionInfo extends View {
     if (a.address !== this.address) this.retarget(a.address);
     if (!this.src || this.loading) return;
     const address = a.address;
+    const seq = ++this.seq;
     this.loading = true;
     cx.spawn(async (cx) => {
+      let changed = false;
       try {
         const g = await hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
         const fg = g?.foreground ?? {};
         const app = g?.status?.app ?? a.app ?? "";
         const r = await exec("python3", ["-c", this.src, "--app", app, "--pid", String(fg.pid ?? 0), "--cwd", fg.cwd ?? g?.cwd ?? "",
           "--argv", JSON.stringify(fg.argv ?? [])], { on: machineOf(address), timeout: 30000 });
-        if (address !== this.address) return; // focus moved on while this ran
+        if (seq !== this.seq) return; // focus moved on, or a newer request started
         if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
-        this.info = JSON.parse(r.stdout);
+        const out = JSON.parse(r.stdout);
+        if (out.error) throw new Error(out.error);
+        const msg = JSON.stringify(g?.status ?? null);
+        changed = r.stdout !== this.raw || msg !== this.rawStatus || Boolean(this.error);
+        this.raw = r.stdout;
+        this.rawStatus = msg;
+        this.info = out;
         this.live = g;
         this.error = null;
-        await this.fetchPr(this.info.git);
+        this.fetchPr(out.git, cx);
       } catch (e) {
-        if (address === this.address) this.error = String(e?.message ?? e);
+        if (seq === this.seq) { this.error = String(e?.message ?? e); changed = true; }
       } finally {
-        this.loading = false;
-        cx.notify();
+        if (seq === this.seq) this.loading = false;
+        if (changed) cx.notify();
       }
     });
   }
 
   // The branch's pull request, from the local gh, at most once per PR_TTL_MS per branch.
-  async fetchPr(git) {
+  fetchPr(git, cx) {
     if (!git?.github || !git.branch) return;
     const key = `${git.github}#${git.branch}`;
     const hit = this.pr[key];
     if (hit && Date.now() - hit.at < PR_TTL_MS) return;
     this.pr[key] = { at: Date.now(), pr: hit?.pr ?? null };
-    const r = await exec("gh", ["pr", "view", git.branch, "--repo", git.github, "--json", "number,state,isDraft,url,reviewDecision,mergeStateStatus,title"], { timeout: 20000 })
-      .catch(() => null);
-    this.pr[key] = { at: Date.now(), pr: r?.code === 0 ? JSON.parse(r.stdout) : null };
+    cx.spawn(async (cx) => {
+      const r = await exec("gh", ["pr", "view", git.branch, "--repo", git.github, "--json", "number,state,isDraft,url,reviewDecision,mergeStateStatus,title"], { timeout: 20000 })
+        .catch(() => null);
+      let pr = null;
+      try { pr = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { pr = null; }
+      const was = JSON.stringify(this.pr[key]?.pr ?? null);
+      this.pr[key] = { at: Date.now(), pr };
+      if (JSON.stringify(pr) !== was) cx.notify();
+    });
   }
 
   // A new session to describe: forget the old one's data; a fetch still running for it is dropped.
   retarget(address) {
+    this.seq++;
+    this.raw = null;
     this.address = address;
     this.info = null;
     this.live = null;
@@ -112,7 +137,7 @@ export default class SessionInfo extends View {
   }
 
   copy(text, what) {
-    exec("sh", ["-c", 'printf %s "$1" | (wl-copy 2>/dev/null || xclip -selection clipboard 2>/dev/null || pbcopy)', "sh", text])
+    exec("sh", ["-c", 'printf %s "$1" | (wl-copy || xclip -selection clipboard || pbcopy) >/dev/null 2>&1', "sh", text])
       .then((r) => notify({ title: r.code === 0 ? `Copied ${what}` : "Copy failed", body: r.code === 0 ? clip(text, 120) : "needs wl-copy, xclip or pbcopy", level: r.code === 0 ? "success" : "error", timeout: 2500 }))
       .catch(() => {});
   }
@@ -213,6 +238,7 @@ export default class SessionInfo extends View {
     return this.section(t, "session", "Session", machine ?? "", [
       this.kv(t, "Repo", where, { tip: info.cwd }),
       info.git ? this.kv(t, "Folder", tilde(info.cwd, home()), { color: t.muted }) : null,
+      info.transcript_guess ? div().text_color(t.working).whitespace_normal().child("Transcript matched by folder only: another Codex session here may be the one shown.") : null,
       this.quote(t, info.first, "First ask", now),
       info.goal && info.goal.text !== info.first?.text ? this.quote(t, info.goal, "Goal", now) : null,
       info.last_user && ![info.first?.text, info.goal?.text].includes(info.last_user.text) ? this.quote(t, info.last_user, "Last from you", now) : null,
@@ -281,7 +307,7 @@ export default class SessionInfo extends View {
     const sync = g.ahead == null ? "no upstream" : `↑${g.ahead} ↓${g.behind}`;
     return this.section(t, "git", "Git", g.worktree ? "worktree" : "main checkout", [
       this.kv(t, "Branch", g.branch ?? "(detached)", { color: !g.worktree && ["main", "master", "develop"].includes(g.branch) ? t.working : t.foreground }),
-      this.kv(t, "Changes", `${g.dirty} uncommitted · ${sync}`),
+      this.kv(t, "Changes", `${g.dirty ?? "?"} uncommitted · ${sync}`),
       prText ? this.kv(t, "PR", prText, { id: "si-pr", click: () => this.open(pr.url), tip: pr.title, color: pr.state === "OPEN" ? t.done : t.muted }) : null,
       g.issue && g.github ? this.kv(t, "Issue", `#${g.issue}`, { id: "si-issue", click: () => this.open(`https://github.com/${g.github}/issues/${g.issue}`), tip: `${g.github}#${g.issue}` }) : null,
     ]);
@@ -312,7 +338,7 @@ export default class SessionInfo extends View {
         { tip: info.skills_available != null ? `${info.skills_available} available` : undefined }),
       this.kv(t, "Subagents", types.length ? `${info.agents_total}: ${types.map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ")}` : "none",
         { tip: info.agents_available ? `${info.agents_available} types available` : undefined }),
-      info.mcp ? this.kv(t, "MCP", `${info.mcp.length} servers`, { tip: info.mcp.join("\n") }) : null,
+      info.mcp?.length ? this.kv(t, "MCP", `${info.mcp.length} servers`, { tip: info.mcp.join("\n") }) : null,
       ...bg.map((b, i) => h_flex().id(`si-bg-${i}`).gap(6).items_start()
         .child(div().w(70).flex_none().text_color(t.working).child(i === 0 ? "Running" : ""))
         .child(div().flex_1().min_w(0).whitespace_normal().child(`${b.kind}: ${b.desc ?? ""}`))

@@ -185,7 +185,7 @@ def test_claude_session_resolves_config_dir_and_account(tmp_path, monkeypatch):
     monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
     out = si.info("claude-code", 42, "/repo", ["claude", "--dangerously-skip-permissions"])
     assert out["account"] == {"config_dir": "~/.claude-work", "email": "a@b.c", "org": "Org", "plan": "Max", "billing": None}
-    assert out["resume"] == "cd /repo && CLAUDE_CONFIG_DIR=~/.claude-work claude --resume abc"
+    assert out["resume"] == "cd /repo && CLAUDE_CONFIG_DIR=%s claude --resume abc" % cfg
     assert out["first"]["text"] == "hello" and out["title"] == "Title"
     assert out["permission"] == "bypassPermissions"
 
@@ -255,3 +255,102 @@ def test_runs_as_python_c_source(tmp_path):
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert out["app"] == "antigravity" and out["git"] is None
+
+
+def test_odd_entries_never_raise():
+    bad = [
+        {"type": "system", "subtype": "away_summary", "content": ["x"]},
+        {"type": "user", "message": "str"},
+        {"type": "assistant", "message": "s"},
+        assistant("m9", [{"type": "text", "text": None}], 1, usage={"input_tokens": "12", "output_tokens": None}),
+        {"type": "system", "subtype": "stop_hook_summary", "hookErrors": 5},
+        {"type": "attachment", "attachment": {"type": "hook_non_blocking_error", "content": ["a"]}},
+        {"type": "attachment", "attachment": "nope"},
+        {"type": "user", "message": {"content": [{"type": "text", "text": None}, "raw"]}},
+    ]
+    acc = feed_all(bad)
+    assert acc["usage"]["claude-opus-5-5"]["input"] == 0
+    cx = si.codex_acc()
+    for e in [{"type": "response_item", "payload": "x"},
+              {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": None}]}},
+              {"type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent", "arguments": "[1]"}}]:
+        si.codex_feed(cx, e)
+
+
+def test_parse_skips_an_entry_that_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
+    path = tmp_path / "t.jsonl"
+    write_lines(path, [human("one", 1), {"boom": True}, human("two", 2)])
+
+    def feed(acc, e):
+        if e.get("boom"):
+            raise RuntimeError("odd")
+        si.claude_feed(acc, e)
+
+    assert si.parse_incremental(str(path), "claude", si.claude_acc, feed)["user_turns"] == 2
+
+
+def test_task_stop_closes_only_the_named_task():
+    acc = feed_all([
+        assistant("m1", [tool("b1", "Bash", command="a", run_in_background=True), tool("b2", "Bash", command="b", run_in_background=True)], 1),
+        {"type": "user", "timestamp": ts(2), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "b1", "content": "Command running in background with ID: bv7ilgsok"},
+            {"type": "tool_result", "tool_use_id": "b2", "content": [{"type": "text", "text": "Command running in background with ID: zz9abcd"}]}]}},
+        assistant("m2", [tool("s0", "TaskStop")], 3),
+    ])
+    assert sorted(acc["open"]) == ["b1", "b2"]  # a TaskStop naming nothing closes nothing
+    si.claude_feed(acc, assistant("m3", [tool("s1", "TaskStop", task_id="bv7ilgsok")], 4))
+    assert sorted(acc["open"]) == ["b2"]
+    si.claude_feed(acc, assistant("m4", [tool("s2", "KillShell", shell_id="zz9abcd")], 5))
+    assert acc["open"] == {}
+
+
+def test_slash_command_args_in_the_real_multiline_shape():
+    acc = feed_all([human("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>42</command-args>", 1)])
+    assert acc["first"]["text"] == "/review 42"
+
+
+def test_resume_command_is_shell_quoted(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "HOME", str(tmp_path))
+    monkeypatch.setattr(si, "pid_tree", lambda pid: [pid])
+    monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
+    cfg = tmp_path / ".claude"
+    (cfg / "sessions").mkdir(parents=True)
+    (cfg / "sessions" / "8.json").write_text(json.dumps({"sessionId": "s8", "cwd": "/my repo; rm -rf x"}))
+    out = si.info("claude-code", 8, "/my repo; rm -rf x", [])
+    assert out["resume"] == "cd '/my repo; rm -rf x' && claude --resume s8"
+
+
+def test_same_inode_rewrite_starts_over(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
+    path = tmp_path / "t.jsonl"
+    write_lines(path, [human("old", 1)])
+    si.parse_incremental(str(path), "claude", si.claude_acc, si.claude_feed)
+    with open(path, "r+") as f:  # same inode, different first entry, longer file
+        f.seek(0)
+        for e in [human("new first", 1), human("more", 2), human("and more", 3)]:
+            f.write(json.dumps(e) + "\n")
+    acc = si.parse_incremental(str(path), "claude", si.claude_acc, si.claude_feed)
+    assert acc["first"]["text"] == "new first" and acc["user_turns"] == 3
+
+
+def test_cache_file_is_private(tmp_path, monkeypatch):
+    monkeypatch.setattr(si, "CACHE", str(tmp_path / "cache"))
+    path = tmp_path / "t.jsonl"
+    write_lines(path, [human("secret", 1)])
+    si.parse_incremental(str(path), "claude", si.claude_acc, si.claude_feed)
+    files = list((tmp_path / "cache").iterdir())
+    assert files and all(oct(f.stat().st_mode & 0o777) == "0o600" for f in files)
+    assert oct((tmp_path / "cache").stat().st_mode & 0o777) == "0o700"
+
+
+def test_main_prints_an_error_object_instead_of_a_traceback(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(si, "info", lambda *a: 1 / 0)
+    monkeypatch.setattr("sys.argv", ["x", "--app", "codex"])
+    si.main()
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"].startswith("ZeroDivisionError")
+
+
+def test_source_fits_one_exec_argument():
+    assert len((HERE.parent / "mods" / "session-info" / "session_info.py").read_bytes()) < 100_000
