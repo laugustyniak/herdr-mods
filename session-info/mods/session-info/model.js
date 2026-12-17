@@ -180,10 +180,14 @@ export function hostLine(host, machine) {
   return `${host} (herdr: ${machine})`;
 }
 
+// Names the launcher gives new agent tabs ("claude:ai-tax", "claude · AI TAX"): automatic,
+// though Herdr counts them as named.
+const LAUNCHER_NAME = /^(claude|codex|agy|antigravity)(:| · )\S/;
+
 // The name to give a tab for its session's title, or null to leave it: no title yet, the
 // same name already, or a name someone else set (`ours`: tab id -> the name this mod set).
 export function tabName(tab, title, ours) {
   const name = clip(title, 40);
   if (!name || name === tab.name) return null;
-  return !tab.named || tab.name === ours[tab.id] ? name : null;
+  return !tab.named || tab.name === ours[tab.id] || LAUNCHER_NAME.test(tab.name) ? name : null;
 }
