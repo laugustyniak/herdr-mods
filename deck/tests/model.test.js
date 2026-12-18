@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ask, draftOf, needOf, tierOf, eligible, rank, reason, merge, risky, swipeOf } from "../mods/deck/model.js";
+
+const TLDR = [
+  "Projekt gotowy.",
+  "",
+  "**Stan:** projekt gotowy, czekam na decyzję",
+  "**Czeka (Ty):** czy karta ma wysyłać odpowiedzi do sesji",
+  "**Rekomendacje:**",
+  "- a (polecane) Załóż issue i zrób etapy 1-3. (~3 h)",
+  "- **b** To samo z etapem 4",
+  "- c) Najpierw tylko `--label`",
+].join("\n");
+
+test("ask reads Czeka, Stan and the lettered options with the recommended one", () => {
+  const x = ask(TLDR);
+  assert.equal(x.czeka, "czy karta ma wysyłać odpowiedzi do sesji");
+  assert.equal(x.stan, "projekt gotowy, czekam na decyzję");
+  assert.deepEqual(x.options.map((o) => [o.letter, o.recommended]), [["a", true], ["b", false], ["c", false]]);
+  assert.equal(x.options[0].text, "Załóż issue i zrób etapy 1-3. (~3 h)");
+  assert.equal(x.options[1].text, "To samo z etapem 4");
+});
+
+test("ask reads '(polecane, ~5 min):' as recommended and drops the marker", () => {
+  const x = ask("**Rekomendacje:**\n- a (polecane, ~5 min): gh pr merge 3527 --merge\n- b (~30 min): recenzja");
+  assert.deepEqual(x.options.map((o) => [o.letter, o.recommended, o.text]), [["a", true, "gh pr merge 3527 --merge"], ["b", false, "(~30 min): recenzja"]]);
+});
+
+test("ask treats Czeka 'nic' and a reply without a TL;DR as nothing waiting", () => {
+  assert.equal(ask("**Czeka (Ty):** nic").czeka, null);
+  assert.deepEqual(ask("Just text."), { czeka: null, options: [], stan: null });
+});
+
+test("draftOf finds unsent text and ignores placeholders", () => {
+  assert.equal(draftOf("output\n────\n❯ fix the tests please\n────\n  ? for shortcuts"), "fix the tests please");
+  assert.equal(draftOf("output\n❯ \n"), null);
+  assert.equal(draftOf('❯ Try "refactor main.js"'), null);
+  assert.equal(draftOf("› Ask Codex to do anything"), null);
+  assert.equal(draftOf("│ ❯ half typed │"), "half typed");
+});
+
+test("needOf: blocked, working, draft, decision, review", () => {
+  assert.equal(needOf({ status: "blocked", czeka: "x" }), "blocked");
+  assert.equal(needOf({ status: "working", czeka: "x" }), "working");
+  assert.equal(needOf({ status: "done", draft: "hi", czeka: "x" }), "draft");
+  assert.equal(needOf({ status: "done", czeka: "x" }), "decision");
+  assert.equal(needOf({ status: "idle" }), "review");
+});
+
+test("tierOf reads 1, '1' and 'T1'; empty is unknown", () => {
+  assert.deepEqual([tierOf(1), tierOf("2"), tierOf("T3"), tierOf(""), tierOf(null), tierOf("x")], [1, 2, 3, null, null, null]);
+});
+
+test("eligible hides working, done today and snoozed past today", () => {
+  const today = "2026-12-18";
+  assert.equal(eligible({ status: "working" }, today), false);
+  assert.equal(eligible({ status: "done", done: today }, today), false);
+  assert.equal(eligible({ status: "done", done: "2026-12-17" }, today), true);
+  assert.equal(eligible({ status: "done", snooze: "2026-12-19" }, today), false);
+  assert.equal(eligible({ status: "done", snooze: today }, today), true);
+});
+
+test("rank: need, then tier, then prio, then the longest wait", () => {
+  const rows = [
+    { address: "review-t1", status: "done", tier: "1", prio: 1, since: 1 },
+    { address: "dec-t2", status: "done", czeka: "x", tier: "2", prio: 1, since: 5 },
+    { address: "dec-t1-p2", status: "done", czeka: "x", tier: "1", prio: 2, since: 5 },
+    { address: "dec-t1-p1-new", status: "done", czeka: "x", tier: "1", prio: 1, since: 9 },
+    { address: "dec-t1-p1-old", status: "done", czeka: "x", tier: "T1", prio: 1, since: 2 },
+    { address: "dec-none", status: "done", czeka: "x", since: 1 },
+    { address: "blocked", status: "blocked", since: 9 },
+    { address: "working", status: "working", czeka: "x" },
+  ];
+  assert.deepEqual(rank(rows, "2026-12-18").map((r) => r.address),
+    ["blocked", "dec-t1-p1-old", "dec-t1-p1-new", "dec-t1-p2", "dec-t2", "dec-none", "review-t1"]);
+});
+
+test("reason says why in one line", () => {
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  assert.equal(reason({ status: "done", czeka: "x", tier: "1", cel: "Q4-2", prio: 1, since: now - 2 * 3600000 }, now),
+    "decision · T1 · Q4-2 · P1 · waiting since 2h");
+  assert.equal(reason({ status: "idle" }, now), "finished");
+});
+
+test("merge keeps the pass in place, puts urgent newcomers right after the card on screen", () => {
+  const ranked = [{ address: "new-dec", status: "done", czeka: "x" }, { address: "a" }, { address: "new-rev", status: "done" }, { address: "b" }];
+  const { queue, added } = merge(["a", "b", "c"], 0, ranked);
+  assert.deepEqual(queue, ["a", "new-dec", "b", "c", "new-rev"]);
+  assert.equal(added, 2);
+  assert.deepEqual(merge(["a"], 5, [{ address: "x", status: "blocked" }]).queue, ["a", "x"]);
+});
+
+test("risky flags pushes, deploys, merges and deletes, not plain work", () => {
+  for (const t of ["gh pr merge 214 --merge", "git push --force", "deploy na prod", "usuń worktree", "rm -rf build"]) assert.ok(risky(t), t);
+  for (const t of ["dopisz test eksportu", "Załóż issue i zrób etapy 1-3", "wait until CI"]) assert.ok(!risky(t), t);
+});
+
+test("swipeOf: dominant axis past the threshold, nothing for short or diagonal moves", () => {
+  assert.equal(swipeOf(0, -120), "next");
+  assert.equal(swipeOf(10, 130), "prev");
+  assert.equal(swipeOf(-150, 20), "left");
+  assert.equal(swipeOf(140, -30), "right");
+  assert.equal(swipeOf(40, 30), null);
+  assert.equal(swipeOf(100, 100), null);
+});
