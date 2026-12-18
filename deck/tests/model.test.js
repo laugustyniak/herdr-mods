@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ask, draftOf, needOf, tierOf, eligible, rank, reason, merge, risky, swipeOf } from "../mods/deck/model.js";
+import { ask, draftOf, needOf, tierOf, eligible, rank, reason, merge, risky, swipeOf, wheelStep } from "../mods/deck/model.js";
 
 const TLDR = [
   "Projekt gotowy.",
@@ -109,4 +109,39 @@ test("swipeOf: dominant axis past the threshold, nothing for short or diagonal m
   assert.equal(swipeOf(140, -30), "right");
   assert.equal(swipeOf(40, 30), null);
   assert.equal(swipeOf(100, 100), null);
+});
+
+// Feeds events [dt, event] through wheelStep from t=1000; returns the moves.
+function play(events) {
+  let state = null, now = 1000;
+  const moves = [];
+  for (const [dt, e] of events) {
+    now += dt;
+    const r = wheelStep(state, e, now);
+    state = r.state;
+    if (r.move) moves.push(r.move);
+  }
+  return moves;
+}
+const px = (x, y, touch_phase = "moved") => ({ delta: { x, y }, touch_phase });
+
+test("wheelStep: a mouse-wheel notch (lines and pixels) is one card", () => {
+  assert.deepEqual(play([[0, { delta: { x: 0, y: -40 }, delta_lines: { x: 0, y: -1 }, touch_phase: "moved" }]]), ["next"]);
+  assert.deepEqual(play([[0, { delta: { x: 0, y: 40 }, delta_lines: { x: 0, y: 1 } }], [30, { delta: { x: 0, y: 40 }, delta_lines: { x: 0, y: 1 } }]]), ["prev", "prev"]);
+});
+
+test("wheelStep: a pixel stream past 110 px fires exactly once", () => {
+  assert.deepEqual(play([[0, px(0, -30, "started")], [16, px(0, -40)], [16, px(0, -50)], [16, px(0, -60)], [16, px(0, -60)], [16, px(0, 0, "ended")]]), ["next"]);
+});
+
+test("wheelStep: momentum within the cooldown does nothing, a new swipe after it does", () => {
+  const swipe = (x) => [[0, px(x, 0, "started")], [16, px(x, 0)], [16, px(x, 0)]];
+  assert.deepEqual(play([...swipe(60), [300, px(60, 0)], [16, px(60, 0)], [16, px(60, 0)]]), ["right"]);
+  assert.deepEqual(play([...swipe(-60), [500, px(-60, 0, "started")], [16, px(-60, 0)]]), ["left", "left"]);
+});
+
+test("wheelStep: a pause over 250 ms starts a new gesture, short and diagonal moves do nothing", () => {
+  assert.deepEqual(play([[0, px(0, -60)], [300, px(0, -60)]]), []);
+  assert.deepEqual(play([[0, px(80, -80)], [16, px(80, -80)]]), []);
+  assert.deepEqual(play([[0, px(0, -50)], [16, px(0, -20, "ended")], [16, px(0, -50, "started")], [16, px(0, -50)]]), []);
 });

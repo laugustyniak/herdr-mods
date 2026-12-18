@@ -13,7 +13,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, panes, run, exec, hc, theme, props, closeOverlay, checking, notify, nextCommand } from "herdr";
 import { prioOf, prioColor, setPrio } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, dayISO, ask, draftOf, needOf, NEED_LABEL, tierOf, eligible, rank, reason, merge, risky, swipeOf } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, dayISO, ask, draftOf, needOf, NEED_LABEL, tierOf, eligible, rank, reason, merge, risky, swipeOf, wheelStep } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -361,7 +361,10 @@ export default class Deck extends View {
       if (!["done", "idle"].includes(this.statusOf(r.address))) return warn(`it is ${this.statusOf(r.address)}`);
       // The card may show a reply one poll old: read it again, the option must be the same.
       const a = agents().find((x) => x.address === r.address);
-      if (!a || !(await this.load(a, new Map(panes().map((p) => [p.pane, p]))).then(() => true, () => false))) return warn("could not read it again");
+      // A successful load() always stores a new object: the same one means the read failed.
+      const before = said.get(r.address);
+      if (a) await this.load(a, new Map(panes().map((p) => [p.pane, p]))).catch(() => {});
+      if (!a || said.get(r.address) === before) return warn("could not read it again");
       const s = said.get(r.address) ?? {};
       const same = (s.options ?? []).find((x) => x.letter === letter);
       if (s.czeka !== r.czeka || !same || same.text !== o.text) return warn("its latest reply changed; look again");
@@ -463,32 +466,18 @@ export default class Deck extends View {
     else if (m === "right") this.done(r);
   }
 
-  // Trackpad: one gesture is the events until a pause; it fires once, past SWIPE pixels. A mouse
-  // wheel (reports lines) steps one card per notch.
+  // Trackpad and mouse wheel: wheelStep() in model.js decides when a scroll is one move.
   wheel(e) {
-    if (e.delta_lines && !e.delta.x && !e.delta.y) {
-      this.lines = (this.lines ?? 0) + e.delta_lines.y;
-      if (Math.abs(this.lines) >= 1) this.gesture(this.lines < 0 ? "next" : "prev"), (this.lines = 0);
-      return;
-    }
-    const now = Date.now();
-    // After a swipe fired, its momentum is ignored for COOL_MS: it must not act on the next card.
-    if (now < (this.cool ?? 0)) return;
-    if (e.touch_phase === "started" || !this.g || now - this.g.t > 250) this.g = { dx: 0, dy: 0, fired: false };
-    this.g.t = now;
-    this.g.dx += e.delta.x;
-    this.g.dy += e.delta.y;
-    if (!this.g.fired) {
-      const m = swipeOf(this.g.dx, this.g.dy, SWIPE);
-      if (m) (this.g.fired = true), (this.cool = now + COOL_MS), this.gesture(m);
-    }
-    if (e.touch_phase === "ended" && !this.g.fired) this.g = null;
+    const { state, move } = wheelStep(this.ws, e, Date.now(), { min: SWIPE, cool: COOL_MS });
+    this.ws = state;
+    if (move) this.gesture(move);
     this.cx.notify();
   }
 
   // How far the card follows the finger, and what letting go would do.
   pending() {
-    const g = this.drag ?? (this.g && !this.g.fired && Date.now() - this.g.t < 250 ? this.g : null);
+    const w = this.ws?.g;
+    const g = this.drag ?? (w && !w.fired && Date.now() - w.t < 250 ? w : null);
     if (!g) return { x: 0, y: 0, m: null };
     const clamp = (v) => Math.max(-60, Math.min(60, v * 0.4));
     return { x: clamp(g.dx), y: clamp(g.dy), m: swipeOf(g.dx, g.dy, this.drag ? DRAG : SWIPE) };
