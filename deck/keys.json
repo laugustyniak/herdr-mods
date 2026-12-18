@@ -1,0 +1,5 @@
+{
+  "global": {
+    "ctrl-alt-j": "mod.open:deck"
+  }
+}
