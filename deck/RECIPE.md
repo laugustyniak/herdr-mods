@@ -67,7 +67,8 @@ one gesture is the events until a 250 ms pause, it fires once past 110 px along 
 axis (`swipeOf()`). A mouse wheel (line deltas) moves one card per notch. A press-drag (touch
 screen, mouse) fires on release past 100 px. While a swipe is under way the card follows the
 finger a little and the header says what letting go would do. Content moving up (negative y, as
-in feed) is "next".
+in feed) is "next". The trackpad's horizontal delta has the opposite sign of the finger, so
+`wheelStep()` negates x: fingers left is snooze, fingers right is done, the same as a drag.
 
 ## Safety
 

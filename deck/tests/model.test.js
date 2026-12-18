@@ -136,8 +136,8 @@ test("wheelStep: a pixel stream past 110 px fires exactly once", () => {
 
 test("wheelStep: momentum within the cooldown does nothing, a new swipe after it does", () => {
   const swipe = (x) => [[0, px(x, 0, "started")], [16, px(x, 0)], [16, px(x, 0)]];
-  assert.deepEqual(play([...swipe(60), [300, px(60, 0)], [16, px(60, 0)], [16, px(60, 0)]]), ["right"]);
-  assert.deepEqual(play([...swipe(-60), [500, px(-60, 0, "started")], [16, px(-60, 0)]]), ["left", "left"]);
+  assert.deepEqual(play([...swipe(-60), [300, px(-60, 0)], [16, px(-60, 0)], [16, px(-60, 0)]]), ["right"]);
+  assert.deepEqual(play([...swipe(60), [500, px(60, 0, "started")], [16, px(60, 0)]]), ["left", "left"]);
 });
 
 test("wheelStep: a pause over 250 ms starts a new gesture, short and diagonal moves do nothing", () => {

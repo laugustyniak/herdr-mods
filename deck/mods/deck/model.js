@@ -219,7 +219,9 @@ export function swipeOf(dx, dy, min = 90) {
 // The scroll-gesture state machine: (state, event, now) -> { state, move }. A mouse wheel reports
 // lines: one notch is one card. A trackpad reports pixels: one gesture is the events until a pause
 // of over `pause` ms; it fires once, past `min` px on its dominant axis; then its momentum is
-// ignored for `cool` ms. state = { g: { dx, dy, t, fired } | null, cool, lines }.
+// ignored for `cool` ms. state = { g: { dx, dy, t, fired } | null, cool, lines }. The trackpad's x
+// is negated: the app reports the opposite sign of the finger on x (tested on the real device), so a
+// left swipe is "left" here as it is for a drag.
 export function wheelStep(state, e, now, { min = 110, pause = 250, cool = 450 } = {}) {
   const s = { g: state?.g ? { ...state.g } : null, cool: state?.cool ?? 0, lines: state?.lines ?? 0 };
   if (e.delta_lines) {
@@ -232,7 +234,7 @@ export function wheelStep(state, e, now, { min = 110, pause = 250, cool = 450 } 
   if (now < s.cool) return { state: s, move: null };
   if (e.touch_phase === "started" || !s.g || now - s.g.t > pause) s.g = { dx: 0, dy: 0, t: now, fired: false };
   s.g.t = now;
-  s.g.dx += e.delta?.x ?? 0;
+  s.g.dx -= e.delta?.x ?? 0;
   s.g.dy += e.delta?.y ?? 0;
   let move = null;
   if (!s.g.fired) {
