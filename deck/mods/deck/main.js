@@ -20,6 +20,7 @@ const BATCH = 8;
 const LOAD_MS = 12000;
 const MONO = "JetBrains Mono";
 const SWIPE = 110;
+const COOL_MS = 450;
 const DRAG = 100;
 const ARM_MS = 4000;
 const DRAFT_MS = 8000;
@@ -69,11 +70,13 @@ export default class Deck extends View {
     this.note.on("submit", () => this.saveNote());
 
     current = this;
+    this.opened = Date.now();
     if (!loop || loop.is_done()) {
       loop = cx.spawn(async () => {
         for (;;) {
           const c = await nextCommand();
-          if (current && !current.closed) current.command(c);
+          // What was sent while nothing listened is delivered as a loop starts: not for this deck.
+          if (current && !current.closed && Date.now() - current.opened > 500) current.command(c);
         }
       });
     }
@@ -144,6 +147,8 @@ export default class Deck extends View {
     const m = merge(this.queue, this.pos, ranked);
     this.queue = m.queue;
     this.added += m.added;
+    // The card on screen ended elsewhere: on to the next (a card that still exists is never swapped).
+    if (this.pos < this.queue.length && !this.byAddress().has(this.queue[this.pos])) this.skipGone(1);
   }
 
   within(cx, p) {
@@ -194,13 +199,21 @@ export default class Deck extends View {
 
   // The input box of a done or idle session: an unsent draft there must not be sent over. (A blocked
   // one shows a permission menu there, not a draft.)
+  // Returns the draft, null for none, undefined when the screen could not be read (fresh = asked
+  // before a write, which then must not happen).
   async checkDraft(r, fresh = false) {
     const s = said.get(r.address);
     if (!s || !["done", "idle"].includes(r.status) || (!fresh && Date.now() - (s.drafted ?? 0) < DRAFT_MS)) return s?.draft ?? null;
     const out = await hc(["read", r.address, "--lines", "15"]).catch(() => null);
-    s.draft = out?.code === 0 ? draftOf(out.stdout) : null;
+    if (out?.code !== 0) return undefined;
+    s.draft = draftOf(out.stdout);
     s.drafted = Date.now();
     return s.draft;
+  }
+
+  async refresh(address) {
+    const a = agents().find((x) => x.address === address);
+    if (a) await this.load(a, new Map(panes().map((p) => [p.pane, p])));
   }
 
   rows() {
@@ -258,10 +271,34 @@ export default class Deck extends View {
     this.cx.notify();
   }
 
-  log(r, action, extra = {}) {
+  // Where the card stood when the move started: logged as it was, even after an await.
+  at(r) {
+    return { pos: this.pos, secs: Math.round((Date.now() - this.shownAt) / 100) / 10, address: r.address };
+  }
+
+  log(r, action, at, extra = {}) {
     const line = JSON.stringify({ ts: new Date().toISOString(), address: r.address, action, need: needOf(r), tier: tierOf(r.tier), prio: r.prio ?? null,
-      pos: this.pos, secs: Math.round((Date.now() - this.shownAt) / 100) / 10, ...extra });
+      pos: at.pos, secs: at.secs, ...extra });
     exec("sh", ["-c", LOG, "sh", line]).catch(() => {});
+  }
+
+  // After an awaited move: on to the next card only when that card is still on screen (a key
+  // pressed meanwhile already moved).
+  after(at) {
+    if (this.queue?.[this.pos] === at.address) this.step(1);
+    else this.cx.notify();
+  }
+
+  // One write at a time (label, send, close): a second key, click or swipe meanwhile is dropped.
+  async write(fn) {
+    if (this.writing) return;
+    this.writing = true;
+    try {
+      await fn();
+    } finally {
+      this.writing = false;
+      this.cx.notify();
+    }
   }
 
   async label(r, kv) {
@@ -273,67 +310,94 @@ export default class Deck extends View {
     return true;
   }
 
-  async done(r) {
-    if (await this.label(r, `triage.done=${dayISO(Date.now())}`)) this.log(r, "done"), this.step(1);
+  done(r) {
+    const at = this.at(r);
+    return this.write(async () => {
+      if (await this.label(r, `triage.done=${dayISO(Date.now())}`)) this.log(r, "done", at), this.after(at);
+    });
   }
 
-  async snooze(r, days = 1) {
-    if (await this.label(r, `triage.snooze=${dayISO(Date.now(), days)}`)) this.log(r, `snooze+${days}d`), this.step(1);
+  snooze(r, days = 1) {
+    const at = this.at(r);
+    return this.write(async () => {
+      if (await this.label(r, `triage.snooze=${dayISO(Date.now(), days)}`)) this.log(r, `snooze+${days}d`, at), this.after(at);
+    });
   }
 
   skip(r) {
-    this.log(r, "skip");
+    this.log(r, "skip", this.at(r));
     this.step(1);
   }
 
   go(r) {
-    this.log(r, "open");
+    this.log(r, "open", this.at(r));
     this.dismiss();
     run("agent.focus", { terminal: r.address });
   }
 
-  // A risky answer (or closing) waits for the same key again within ARM_MS.
+  // A risky answer (or closing) waits for the same key again within ARM_MS; the second press uses the arm up.
   armedFor(r, what) {
     const a = this.armed;
-    if (a && a.address === r.address && a.what === what && Date.now() < a.until) return true;
+    if (a && a.address === r.address && a.what === what && Date.now() < a.until) return (this.armed = null), true;
     this.armed = { address: r.address, what, until: Date.now() + ARM_MS };
     this.cx.notify();
     return false;
   }
 
+  statusOf(address) {
+    return agents().find((a) => a.address === address)?.status ?? "gone";
+  }
+
   // Sends the letter as the reply, as typing it would: only to a decision card's session that is
-  // done or idle now and has nothing typed in its input box.
-  async answer(r, letter) {
+  // done or idle now, whose latest reply still offers that option, with nothing typed in its input.
+  answer(r, letter) {
     const o = (r.options ?? []).find((x) => x.letter === letter);
-    if (!o) return;
+    if (!o || this.writing) return;
     if (needOf(r) !== "decision") return notify({ title: "Deck", body: `${NEED_LABEL[needOf(r)]}: answer it in its terminal (Enter)`, level: "warning", timeout: 4000 });
     if (risky(o.text) && !this.armedFor(r, letter)) return;
-    const now = agents().find((a) => a.address === r.address);
-    if (!now || !["done", "idle"].includes(now.status)) return notify({ title: "Deck", body: `Not sent: it is ${now?.status ?? "gone"}`, level: "warning" });
-    const draft = await this.checkDraft(r, true);
-    if (draft) return notify({ title: "Deck", body: `Not sent: unsent text in its input (${draft.slice(0, 60)})`, level: "warning" }), this.cx.notify();
-    const x = await hc(["send", r.address, letter]).catch((e) => ({ code: 1, stderr: String(e) }));
-    if (x.code !== 0) return notify({ title: "Not sent", body: x.stderr.trim().slice(-300), level: "error" });
-    notify({ title: `Sent ${letter} to ${r.name}`, body: o.text.slice(0, 120), level: "success", timeout: 3000 });
-    this.log(r, "answer", { letter, risky: risky(o.text) });
-    this.step(1);
+    const at = this.at(r);
+    return this.write(async () => {
+      const warn = (why) => notify({ title: "Deck", body: `Not sent: ${why}`, level: "warning" });
+      if (!["done", "idle"].includes(this.statusOf(r.address))) return warn(`it is ${this.statusOf(r.address)}`);
+      // The card may show a reply one poll old: read it again, the option must be the same.
+      const a = agents().find((x) => x.address === r.address);
+      if (!a || !(await this.load(a, new Map(panes().map((p) => [p.pane, p]))).then(() => true, () => false))) return warn("could not read it again");
+      const s = said.get(r.address) ?? {};
+      const same = (s.options ?? []).find((x) => x.letter === letter);
+      if (s.czeka !== r.czeka || !same || same.text !== o.text) return warn("its latest reply changed; look again");
+      const draft = await this.checkDraft({ ...r, status: this.statusOf(r.address) }, true);
+      if (draft === undefined) return warn("could not read its input box");
+      if (draft) return warn(`unsent text in its input (${draft.slice(0, 60)})`);
+      if (!["done", "idle"].includes(this.statusOf(r.address))) return warn(`it is ${this.statusOf(r.address)}`);
+      const x = await hc(["send", r.address, letter]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (x.code !== 0) return notify({ title: "Not sent", body: x.stderr.trim().slice(-300), level: "error" });
+      notify({ title: `Sent ${letter} to ${r.name}`, body: o.text.slice(0, 120), level: "success", timeout: 3000 });
+      this.log(r, "answer", at, { letter, risky: risky(o.text) });
+      this.after(at);
+    });
   }
 
   // Ends the session the way /herdr-sweep does: keep off, kill, wait, remove. Done or idle only, never with a draft.
-  async closeSession(r) {
-    const now = agents().find((a) => a.address === r.address);
-    if (!now || !["done", "idle"].includes(now.status)) return notify({ title: "Deck", body: `Not closed: it is ${now?.status ?? "gone"}`, level: "warning" });
+  closeSession(r) {
+    if (this.writing) return;
+    const status = this.statusOf(r.address);
+    if (!["done", "idle"].includes(status)) return notify({ title: "Deck", body: `Not closed: it is ${status}`, level: "warning" });
     if (!this.armedFor(r, "close")) return;
-    const draft = await this.checkDraft(r, true);
-    if (draft) return notify({ title: "Deck", body: `Not closed: unsent text in its input (${draft.slice(0, 60)})`, level: "warning" });
-    await hc(["keep", r.address, "--off"]).catch(() => {});
-    const k = await hc(["kill", r.address]).catch((e) => ({ code: 1, stderr: String(e) }));
-    if (k.code !== 0) return notify({ title: "Not closed", body: k.stderr.trim().slice(-300), level: "error" });
-    await this.within(this.cx, hc(["wait", r.address]));
-    await hc(["rm", r.address]).catch(() => {});
-    notify({ title: `Closed ${r.name}`, body: r.address, level: "success", timeout: 3000 });
-    this.log(r, "close");
-    this.step(1);
+    const at = this.at(r);
+    return this.write(async () => {
+      const draft = await this.checkDraft({ ...r, status }, true);
+      if (draft === undefined) return notify({ title: "Deck", body: "Not closed: could not read its input box", level: "warning" });
+      if (draft) return notify({ title: "Deck", body: `Not closed: unsent text in its input (${draft.slice(0, 60)})`, level: "warning" });
+      await hc(["keep", r.address, "--off"]).catch(() => {});
+      const k = await hc(["kill", r.address]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (k.code !== 0) return notify({ title: "Not closed", body: k.stderr.trim().slice(-300), level: "error" });
+      const ended = await this.within(this.cx, hc(["wait", r.address]).then((w) => w.code === 0));
+      if (!ended) return notify({ title: "Deck", body: `Kill sent, ${r.address} is still running: not removed`, level: "warning" });
+      await hc(["rm", r.address]).catch(() => {});
+      notify({ title: `Closed ${r.name}`, body: r.address, level: "success", timeout: 3000 });
+      this.log(r, "close", at);
+      this.after(at);
+    });
   }
 
   startNote(r) {
@@ -348,7 +412,7 @@ export default class Deck extends View {
     const text = this.note.value().trim();
     this.noting = null;
     this.handle.focus();
-    if (r && text !== (r.note ?? "") && (await this.label(r, `triage.note=${text}`))) this.log(r, "note");
+    if (r && text !== (r.note ?? "") && (await this.label(r, `triage.note=${text}`))) this.log(r, "note", this.at(r));
     this.cx.notify();
   }
 
@@ -373,7 +437,7 @@ export default class Deck extends View {
     else if (k === "n") this.startNote(r);
     else if (k === "x") this.closeSession(r);
     else if (/^[a-e]$/.test(k)) this.answer(r, k);
-    else if (/^[0-4]$/.test(k)) setPrio([r.address], k === "0" ? "auto" : Number(k)).catch(() => {}).then(() => this.load(agents().find((a) => a.address === r.address), new Map(panes().map((p) => [p.pane, p])))).then(() => this.cx.notify());
+    else if (/^[0-4]$/.test(k)) setPrio([r.address], k === "0" ? "auto" : Number(k)).then(() => this.refresh(r.address)).catch(() => {}).then(() => this.cx.notify());
     else return false;
     return true;
   }
@@ -390,6 +454,7 @@ export default class Deck extends View {
   }
 
   gesture(m) {
+    if (this.noting) return;
     const r = this.current();
     if (m === "prev") return this.step(-1);
     if (!r) return;
@@ -407,13 +472,15 @@ export default class Deck extends View {
       return;
     }
     const now = Date.now();
+    // After a swipe fired, its momentum is ignored for COOL_MS: it must not act on the next card.
+    if (now < (this.cool ?? 0)) return;
     if (e.touch_phase === "started" || !this.g || now - this.g.t > 250) this.g = { dx: 0, dy: 0, fired: false };
     this.g.t = now;
     this.g.dx += e.delta.x;
     this.g.dy += e.delta.y;
     if (!this.g.fired) {
       const m = swipeOf(this.g.dx, this.g.dy, SWIPE);
-      if (m) (this.g.fired = true), this.gesture(m);
+      if (m) (this.g.fired = true), (this.cool = now + COOL_MS), this.gesture(m);
     }
     if (e.touch_phase === "ended" && !this.g.fired) this.g = null;
     this.cx.notify();
@@ -494,7 +561,7 @@ export default class Deck extends View {
               .rounded(8)
               .cursor_pointer()
               .hover((s) => s.bg(o.hover))
-              .on_click(() => this.answer(r, x.letter))
+              .on_click(() => !this.noting && this.answer(r, x.letter))
               .child(div().flex_none().w(22).font_semibold().font_family(MONO).text_color(x.recommended ? o.done : o.muted).child(x.letter))
               .child(div().flex_1().min_w(0).text_size(13.5).line_height(1.45).text_color(o.fg).child(x.text))
               .when(x.recommended, (s) => s.child(div().flex_none().text_size(11.5).text_color(o.done).child("recommended")))

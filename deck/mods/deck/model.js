@@ -81,7 +81,8 @@ export function dayISO(ms, plus = 0) {
 }
 
 const FIELD = /^(\s*)(?:[-*]\s+)?\*\*([^*]+?):?\*\*:?\s*(.*)$/;
-const OPTION = /^\s*(?:[-*]\s+)?\**([a-e])\**[\s:.)]+\s*(.*)$/;
+// An option is a bulleted, bold or "a)" letter: "- a …", "- **b** …", "c) …", "**d** …".
+const OPTION = /^\s*(?:[-*]\s+\**([a-e])\**|\**([a-e])\**\)|\*\*([a-e])\*\*)[\s:.)]+\s*(.*)$/;
 const NOTHING = /^\W*(nic|brak|none)(\W|$)/i;
 
 // Text of a field: the rest of its line plus the lines that follow, up to a blank line, a rule
@@ -113,13 +114,15 @@ export function ask(text) {
   let czeka = flat(found.czeka) || null;
   if (czeka && NOTHING.test(czeka)) czeka = null;
   const options = [];
+  // Letters in order only (a, then b…): a line that merely starts with "a " or "e.g." is text.
   for (const part of found.rek ?? []) {
     const m = OPTION.exec(part);
-    if (!m) continue;
+    const letter = m && (m[1] ?? m[2] ?? m[3]);
+    if (!m || letter !== "abcde"[options.length]) continue;
     // "(polecane)", also with extras: "(polecane, ~5 min):".
-    const marked = /\(\s*polecane\b/i.test(m[2]);
-    const text = m[2].replace(/\s*\(\s*polecane\b[^)]*\)\s*:?\s*/i, " ").replace(/\*\*/g, "").trim();
-    options.push({ letter: m[1], text, recommended: marked });
+    const marked = /\(\s*polecane\b/i.test(m[4]);
+    const text = m[4].replace(/\s*\(\s*polecane\b[^)]*\)\s*:?\s*/i, " ").replace(/\*\*/g, "").trim();
+    options.push({ letter, text, recommended: marked });
   }
   return { czeka, options, stan: flat(found.stan) || null };
 }
@@ -198,7 +201,7 @@ export function merge(queue, pos, ranked) {
 }
 
 // Answers that need a second press: they push, deploy, delete, pay or touch secrets.
-const RISKY = /\b(push|force|deploy|prod|release|publish|delete|remove|drop|rm\b|reset --hard|migrat|payment|płatn|pay\b|secret|sekret|token|merge|usu[nń]|wdro|kasuj)/i;
+const RISKY = /\b(push|force|deploy|prod|release|publish|delete|remove|drop|rm\b|reset --hard|migrat|payment|płatn|zapła|pay\b|secret|sekret|token|merge|usu[nń]|wdr[oó]|kasuj|wypchn|overwrite|kill)/i;
 export function risky(text) {
   return RISKY.test(String(text ?? ""));
 }

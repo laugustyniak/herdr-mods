@@ -27,6 +27,11 @@ test("ask reads '(polecane, ~5 min):' as recommended and drops the marker", () =
   assert.deepEqual(x.options.map((o) => [o.letter, o.recommended, o.text]), [["a", true, "gh pr merge 3527 --merge"], ["b", false, "(~30 min): recenzja"]]);
 });
 
+test("ask takes letters in order and ignores text lines that start like one", () => {
+  const x = ask("**Rekomendacje:**\n- a zrób X\n  a potem Y\n  e.g. coś\n- b zrób Z\n- b duplikat");
+  assert.deepEqual(x.options.map((o) => [o.letter, o.text]), [["a", "zrób X"], ["b", "zrób Z"]]);
+});
+
 test("ask treats Czeka 'nic' and a reply without a TL;DR as nothing waiting", () => {
   assert.equal(ask("**Czeka (Ty):** nic").czeka, null);
   assert.deepEqual(ask("Just text."), { czeka: null, options: [], stan: null });
@@ -89,10 +94,11 @@ test("merge keeps the pass in place, puts urgent newcomers right after the card 
   assert.deepEqual(queue, ["a", "new-dec", "b", "c", "new-rev"]);
   assert.equal(added, 2);
   assert.deepEqual(merge(["a"], 5, [{ address: "x", status: "blocked" }]).queue, ["a", "x"]);
+  assert.deepEqual(merge(["a", "b"], 2, [{ address: "x", status: "done" }]).queue, ["a", "b", "x"]);
 });
 
 test("risky flags pushes, deploys, merges and deletes, not plain work", () => {
-  for (const t of ["gh pr merge 214 --merge", "git push --force", "deploy na prod", "usuń worktree", "rm -rf build"]) assert.ok(risky(t), t);
+  for (const t of ["gh pr merge 214 --merge", "git push --force", "deploy na prod", "usuń worktree", "rm -rf build", "Tak, wdróż", "wdrożyć na prod", "zapłać fakturę", "wypchnij branch"]) assert.ok(risky(t), t);
   for (const t of ["dopisz test eksportu", "Załóż issue i zrób etapy 1-3", "wait until CI"]) assert.ok(!risky(t), t);
 });
 

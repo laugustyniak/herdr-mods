@@ -75,10 +75,19 @@ in feed) is "next".
   (asked again), and only when its input box is empty (screen read again; `draftOf()`, the rule of
   inventory.py's `draft()`). A blocked session's input shows a permission menu, not a draft, so
   the draft check runs for done/idle only.
+- Before a send the deck reads the session again: its latest reply must still ask the same
+  `Czeka (Ty)` and offer the same option under that letter (the card may be one poll old), and
+  the status is checked once more right before `hc send`. A screen that cannot be read blocks the
+  send (and a close): unknown is not "no draft".
+- One write at a time (label, send, close): a second key, click or swipe meanwhile is dropped.
+  After an awaited write the deck moves on only if that card is still on screen, and the log
+  keeps the place and time from when the move started.
+- After a trackpad swipe fires, its momentum is ignored for 450 ms. Swipes and option clicks do
+  nothing while the note box is open.
 - An option with a risky word (push, force, deploy, prod, release, merge, delete, rm, migration,
-  payment, secret, token, usuń, wdróż, kasuj) needs its key twice within 4 s.
+  payment, secret, token, usuń, wdróż, kasuj) needs its key twice within 4 s; the second press uses the arm up.
 - Closing needs `x` twice, done or idle, no draft; then `hc keep --off`, `hc kill`, `hc wait`,
-  `hc rm`, as /herdr-sweep does.
+  `hc rm`, as /herdr-sweep does. A session still running after the wait is not removed.
 
 ## Log
 
@@ -91,8 +100,8 @@ of the deck say the order is wrong.
 As feed: `hc get <addr> --json` for status, labels and the foreground pid; for Claude Code the
 transcript tail (`<config dir>/sessions/<pid>.json` -> `sessionId` -> `projects/<cwd>/<id>.jsonl`)
 read on the agent's machine, only when it changed; else Claude's `status.msg`, else the screen.
-`ask()` reads `Czeka (Ty)`, `Rekomendacje` (letters a-e; "(polecane)" also as "(polecane, ~5
-min):") and `Stan`, following `extract()` of watch.py. Polling runs only while the deck is open:
+`ask()` reads `Czeka (Ty)`, `Rekomendacje` (letters a-e in order, bulleted, bold or "a)";
+"(polecane)" also as "(polecane, ~5 min):") and `Stan`, following `extract()` of watch.py. Polling runs only while the deck is open:
 every 5 s, 8 agents at a time, the card on screen and the next few first.
 
 Only sessions the app shows are in the deck (`agents()`): a terminal started with `hc run --bg`
