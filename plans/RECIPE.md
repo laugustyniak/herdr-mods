@@ -14,6 +14,7 @@ A right sidebar (or panel tab) listing every AI subscription, API meter, scrapin
 
 - Place `plans-sidebar` only in your normal layout (e.g. `main-panels.json`) and leave it out of `focus.json` so Focus mode stays distraction-free.
 - Optional `reset_days` map in `mod.json` supplies billing reset day-of-month fallbacks (1–31) for providers that do not expose `resets_at` via API.
+- Text size: `text_size` (body px at zoom 1, default 14; secondary text is 1.5 smaller, the spend total 2 larger) and `line_height` (multiplier, default 1.5), in `mod.json` or the layout props.
 
 ## Auth (zero secrets in `mod.json`)
 

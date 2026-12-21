@@ -344,3 +344,9 @@ export function ageText(fetchedAt, nowMs = Date.now()) {
   if (mins < 60) return `${mins}m`;
   return `${Math.floor(mins / 60)}h`;
 }
+
+// Every text size of the panel from one number, the body text (px at zoom 1).
+export function textSizes(body) {
+  const n = Number(body) > 0 ? Number(body) : 14;
+  return { body: n, small: n - 1.5, title: n + 2 };
+}
