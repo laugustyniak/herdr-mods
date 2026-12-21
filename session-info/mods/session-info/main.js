@@ -5,10 +5,11 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, panes, layout, spaces, run, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
+import { agents, focused, panes, terminals, openOverlay, layout, spaces, run, exec, hc, theme, props, checking, notify, readTextFile, appHome, home, window as win } from "herdr";
 import {
   ago, span, when, tokens, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes,
-  planLine, limitsLine, clip, plain, todoItems, hostLine, isBypass, tabName, APPS, DEFAULT_BUDGET, WARN_AT,
+  planLine, limitsLine, clip, plain, todoItems, hostLine, isBypass, tabName, prioView, isShut, textSizes,
+  APPS, DEFAULT_BUDGET, WARN_AT,
 } from "./model.js";
 
 const MOD = "session-info";
@@ -57,6 +58,8 @@ export default class SessionInfo extends View {
     try { this.closed = JSON.parse(localStorage.getItem("closed") || "{}") ?? {}; } catch { this.closed = {}; }
     try { this.named = JSON.parse(localStorage.getItem("tabNames") || "{}") ?? {}; } catch { this.named = {}; } // tab id -> the name we set
     this.budget = Number(props()?.contextBudget) || DEFAULT_BUDGET;
+    this.size = textSizes(props()?.textSize);
+    this.lineHeight = Number(props()?.lineHeight) || 1.5;
     this.prices = {};
     this.src = null;
     if (checking()) return;
@@ -222,7 +225,7 @@ export default class SessionInfo extends View {
   }
 
   toggle(id, cx) {
-    this.closed[id] = !this.closed[id];
+    this.closed[id] = !isShut(this.closed, id);
     localStorage.setItem("closed", JSON.stringify(this.closed));
     cx.notify();
   }
@@ -234,10 +237,11 @@ export default class SessionInfo extends View {
       this.retarget(a?.address ?? null);
       if (!checking() && cx?.spawn) this.refresh(cx);
     }
-    const root = v_flex().id("si-root").size_full().bg(t.chrome ?? t.surface).text_size(12).text_color(t.foreground);
+    const root = v_flex().id("si-root").size_full().bg(t.chrome ?? t.surface).text_size(this.size.body).line_height(this.lineHeight).text_color(t.foreground);
     if (!a) return root.p(14).child(div().text_color(t.muted).child("No agent focused. Focus a Claude Code, Codex or Antigravity terminal."));
-    const body = v_flex().id("si-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(14).gap(2);
+    const body = v_flex().id("si-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(12).pb(14).gap(3);
     body.child(this.header(t, a));
+    body.child(this.priority(t, a));
     const info = this.info;
     if (!info) {
       body.child(div().py(10).text_color(this.error ? t.blocked : t.muted).whitespace_normal()
@@ -251,10 +255,11 @@ export default class SessionInfo extends View {
         .child(div().flex_none().text_color(w.level === "error" ? t.blocked : t.working).child("!"))
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(w.level === "error" ? t.blocked : t.working).child(w.text)));
     }
+    // What needs a decision now, then what the agent is doing, then where; reference data last.
     body.children([
-      this.sessionSection(t, info, now), this.tldrSection(t, info, now), this.modelSection(t, info),
-      this.accountSection(t, info), this.gitSection(t, info), this.timeSection(t, info, now),
-      this.toolsSection(t, info, now), this.filesSection(t, info), this.todoSection(t, info), this.idSection(t, info),
+      this.tldrSection(t, info, now), this.messagesSection(t, info, now), this.runningSection(t, info, now),
+      this.todoSection(t, info), this.gitSection(t, info), this.filesSection(t, info), this.modelSection(t, info),
+      this.timeSection(t, info, now), this.toolsSection(t, info), this.accountSection(t, info), this.idSection(t, info),
     ].filter(Boolean));
     if (this.error) body.child(div().mt(8).text_color(t.dim).whitespace_normal().child(`Last refresh failed: ${clip(this.error, 160)}`));
     return root.child(body);
@@ -267,29 +272,43 @@ export default class SessionInfo extends View {
     const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[status] ?? t.unknown ?? t.dim;
     const title = this.info?.title || a.title || a.tab_name || a.address;
     const msg = this.live?.status?.msg;
+    const git = this.info?.git;
     return v_flex().pt(12).pb(6).gap(3)
       .child(h_flex().gap(6).items_center()
         .child(div().w(8).h(8).rounded(4).bg(color).flex_none())
-        .child(div().flex_1().min_w(0).font_semibold().text_size(13).truncate().child(title).tooltip(title)))
-      .child(h_flex().gap(6).text_color(t.muted).text_size(11)
-        .child(div().child(APPS[this.info?.app ?? a.app] ?? a.app ?? "terminal"))
-        .child(div().text_color(t.dim).child(`${status ?? ""} · ${a.address}`)))
-      .when(Boolean(msg), (el) => el.child(div().text_color(t.dim).text_size(11).whitespace_normal().child(clip(msg, 140))));
+        .child(div().flex_1().min_w(0).font_semibold().text_size(this.size.title).truncate().child(title).tooltip(title)))
+      .child(div().text_color(t.muted).text_size(this.size.small).truncate()
+        .child([APPS[this.info?.app ?? a.app] ?? a.app ?? "terminal", status, a.address].filter(Boolean).join(" · ")))
+      .when(Boolean(git), (el) => el.child(div().text_color(t.muted).text_size(this.size.small).truncate()
+        .child([git.repo, git.branch ?? "(detached)"].filter(Boolean).join(" · "))))
+      .when(Boolean(msg), (el) => el.child(div().text_color(t.muted).text_size(this.size.small).whitespace_normal().child(clip(msg, 140))));
+  }
+
+  // The session's priority (labels written by herdr-prio, live). A click opens the Agents list's menu.
+  priority(t, a) {
+    const p = prioView(terminals().find((x) => x.address === a.address)?.labels);
+    const color = { 1: t.ansi1, 2: t.ansi3, 3: t.ansi4 }[p.level] ?? t.muted; // as in the Agents list
+    return v_flex().id("si-prio").pb(4).cursor_pointer().tooltip("Set priority")
+      .on_click(() => openOverlay({ mod: "my-agents", kind: "popup", width: 230, height: 200, props: { menu: "prio", addr: a.address } }))
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_none().font_semibold().text_color(color).child(p.title))
+        .child(div().flex_1().min_w(0).truncate().text_size(this.size.small).text_color(t.muted).child(p.note)))
+      .when(Boolean(p.reason), (el) => el.child(div().whitespace_normal().text_size(this.size.small).text_color(t.muted).child(p.reason)));
   }
 
   section(t, id, title, right, rows) {
     rows = rows.filter(Boolean);
     if (!rows.length) return null;
-    const shut = Boolean(this.closed[id]);
-    const head = h_flex().id(`si-h-${id}`).mt(10).py(3).gap(6).items_center().cursor_pointer()
+    const shut = isShut(this.closed, id);
+    const head = h_flex().id(`si-h-${id}`).mt(12).py(3).gap(6).items_center().cursor_pointer()
       .hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => this.toggle(id, cx))
-      .child(div().text_color(t.dim).text_size(10).child(shut ? "▸" : "▾"))
-      .child(div().font_semibold().text_size(11).text_color(t.muted).child(title.toUpperCase()))
+      .child(div().text_color(t.dim).text_size(this.size.small).child(shut ? "▸" : "▾"))
+      .child(div().font_semibold().text_size(this.size.small).text_color(t.muted).child(title.toUpperCase()))
       .child(div().flex_1().h(1).bg(t.border))
-      .when(Boolean(right), (el) => el.child(div().text_size(11).text_color(t.dim).child(right)));
+      .when(Boolean(right), (el) => el.child(div().text_size(this.size.small).text_color(t.muted).child(right)));
     const box = v_flex().child(head);
-    if (!shut) box.child(v_flex().gap(4).pt(2).children(rows));
+    if (!shut) box.child(v_flex().gap(6).pt(2).children(rows));
     return box;
   }
 
@@ -298,45 +317,51 @@ export default class SessionInfo extends View {
     const v = div().flex_1().min_w(0).whitespace_normal().text_color(opts.color ?? t.foreground).child(String(value));
     if (opts.tip) v.tooltip(opts.tip);
     return h_flex().gap(8).items_start()
-      .child(div().w(70).flex_none().text_color(t.dim).child(label))
+      .child(div().w(this.size.label).flex_none().text_color(t.muted).child(label))
       .child(opts.id ? v.id(opts.id).cursor_pointer().hover((s) => s.text_color(t.accent)).on_click(opts.click) : v);
   }
 
   quote(t, msg, label, now) {
     if (!msg?.text) return null;
     return v_flex().gap(1)
-      .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().child(label)).child(div().child(`${when(msg.ts, now)} · ${ago(msg.ts, now)} ago`)))
+      .child(h_flex().gap(6).text_size(this.size.small).text_color(t.muted).child(div().child(label)).child(div().child(`${when(msg.ts, now)} · ${ago(msg.ts, now)} ago`)))
       .child(div().id(`si-q-${label}`).whitespace_normal().text_color(t.foreground).child(clip(plain(msg.text), 260)).tooltip(clip(msg.text, 1500)));
   }
 
-  sessionSection(t, info, now) {
-    const machine = machineOf(this.address);
-    const where = info.git ? `${info.git.repo}` : tilde(info.cwd, home());
-    return this.section(t, "session", "Session", machine ?? "", [
-      this.kv(t, "Host", hostLine(info.host, machine)),
-      this.kv(t, "Repo", where, { tip: info.cwd }),
-      info.git ? this.kv(t, "Folder", tilde(info.cwd, home()), { color: t.muted }) : null,
+  messagesSection(t, info, now) {
+    const last = [
+      { msg: info.last_agent, label: "Last from agent" },
+      ![info.first?.text, info.goal?.text].includes(info.last_user?.text) && { msg: info.last_user, label: "Last from you" },
+    ].filter((m) => m?.msg).sort((a, b) => (b.msg.ts ?? 0) - (a.msg.ts ?? 0));
+    return this.section(t, "messages", "Messages", "", [
       info.transcript_guess ? div().text_color(t.working).whitespace_normal().child("Transcript matched by folder only: another Codex session here may be the one shown.") : null,
-      this.quote(t, info.first, "First ask", now),
+      ...last.map((m) => this.quote(t, m.msg, m.label, now)),
       info.goal && info.goal.text !== info.first?.text ? this.quote(t, info.goal, "Goal", now) : null,
-      info.last_user && ![info.first?.text, info.goal?.text].includes(info.last_user.text) ? this.quote(t, info.last_user, "Last from you", now) : null,
-      this.quote(t, info.last_agent, "Last from agent", now),
-      !info.transcript && info.app === "antigravity" ? div().text_color(t.dim).whitespace_normal().child("Antigravity keeps its conversation in protobufs; only status and account are shown.") : null,
-      !info.transcript && info.app !== "antigravity" ? div().text_color(t.dim).whitespace_normal().child("No transcript found for this process.") : null,
+      this.quote(t, info.first, "First ask", now),
+      !info.transcript && info.app === "antigravity" ? div().text_color(t.muted).whitespace_normal().child("Antigravity keeps its conversation in protobufs; only status and account are shown.") : null,
+      !info.transcript && info.app !== "antigravity" ? div().text_color(t.muted).whitespace_normal().child("No transcript found for this process.") : null,
     ]);
+  }
+
+  // Background tasks still going.
+  runningSection(t, info, now) {
+    const bg = info.background ?? [];
+    return this.section(t, "running", "Running", String(bg.length), bg.map((b, i) => h_flex().id(`si-bg-${i}`).gap(6).items_start()
+      .child(div().flex_1().min_w(0).whitespace_normal().child(`${b.kind}: ${b.desc ?? ""}`))
+      .child(div().flex_none().text_color(t.muted).child(ago(b.ts, now)))));
   }
 
   tldrSection(t, info, now) {
     const d = info.tldr ?? {};
-    const recs = Array.isArray(d.recs) ? d.recs : [];
+    const recs = (Array.isArray(d.recs) ? d.recs : []).filter((r) => r.text);
     const rows = [
       this.kv(t, "State", plain(d.state)),
-      this.kv(t, "Waiting", plain(d.waiting), { color: d.waiting && !/^nic\b|^nothing/i.test(d.waiting) ? t.blocked : t.foreground }),
       this.kv(t, "Goal", clip(plain(d.goal), 200)),
+      this.kv(t, "Waiting", plain(d.waiting), { color: d.waiting && !/^nic\b|^nothing/i.test(d.waiting) ? t.blocked : t.foreground }),
       ...recs.map((r, i) => {
         const armed = this.isArmed(r.letter);
         const row = h_flex().id(`si-rec-${i}`).gap(6).items_start().rounded(4)
-          .child(div().w(18).flex_none().font_semibold().text_color(armed || r.best ? t.accent : t.dim).child(r.letter ? `${r.letter})` : "•"))
+          .child(div().w(18).flex_none().font_semibold().text_color(armed || r.best ? t.accent : t.muted).child(r.letter ? `${r.letter})` : "•"))
           .child(div().flex_1().min_w(0).whitespace_normal().text_color(r.best ? t.foreground : t.muted).child(plain(r.text)))
           .when(armed, (el) => el.child(div().flex_none().text_color(t.accent).child("send?")));
         return r.letter ? row.cursor_pointer().hover((s) => s.bg(t.hover))
@@ -361,14 +386,11 @@ export default class SessionInfo extends View {
 
   contextBar(t, c) {
     const pct = Math.min(1, c.share);
-    const color = c.share >= 0.8 ? t.blocked : c.share >= WARN_AT ? t.working : t.dim; // the number, not the bar
-    const width = Math.max(0, (this.width ?? 260) - 24);
-    return v_flex().gap(2).id("si-ctx").on_size_change((size, cx) => {
-      if (Math.abs((this.width ?? 0) - size.width - 24) > 4) { this.width = size.width + 24; cx.notify(); }
-    })
-      .child(h_flex().justify_between().text_color(t.dim).text_size(11)
+    const color = c.share >= 0.8 ? t.blocked : c.share >= WARN_AT ? t.working : t.muted; // the number, not the bar
+    return v_flex().gap(2)
+      .child(h_flex().justify_between().text_color(t.muted).text_size(this.size.small)
         .child(div().child("Context")).child(div().text_color(color).child(`${tokens(c.used)} / ${tokens(c.of)} · ${Math.round(c.share * 100)}%`)))
-      .child(div().w_full().h(4).rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.accent).w(Math.max(2, Math.round(width * pct)))));
+      .child(div().w_full().h(4).rounded(2).bg(t.border).child(div().h(4).rounded(2).bg(t.accent).w(`${Math.max(1, Math.round(pct * 100))}%`)));
   }
 
   accountSection(t, info) {
@@ -384,15 +406,22 @@ export default class SessionInfo extends View {
 
   gitSection(t, info) {
     const g = info.git;
-    if (!g) return null;
+    const machine = machineOf(this.address);
+    const place = [
+      this.kv(t, "Folder", tilde(info.cwd, home()), { color: t.muted }),
+      this.kv(t, "Host", hostLine(info.host, machine), { color: t.muted }),
+    ];
+    if (!g) return this.section(t, "git", "Where", "no git", place);
     const pr = this.pr[`${g.github}#${g.branch}`]?.pr;
     const prText = pr ? `#${pr.number} ${pr.isDraft ? "draft" : pr.state.toLowerCase()}${pr.reviewDecision ? ` · ${pr.reviewDecision.toLowerCase().replace(/_/g, " ")}` : ""}${pr.mergeStateStatus && pr.state === "OPEN" ? ` · ${pr.mergeStateStatus.toLowerCase()}` : ""}` : null;
     const sync = g.ahead == null ? "no upstream" : `↑${g.ahead} ↓${g.behind}`;
-    return this.section(t, "git", "Git", g.worktree ? "worktree" : "main checkout", [
+    return this.section(t, "git", "Where", g.worktree ? "worktree" : "main checkout", [
+      this.kv(t, "Repo", g.repo),
       this.kv(t, "Branch", g.branch ?? "(detached)", { color: !g.worktree && ["main", "master", "develop"].includes(g.branch) ? t.working : t.foreground }),
       this.kv(t, "Changes", `${g.dirty ?? "?"} uncommitted · ${sync}`),
       prText ? this.kv(t, "PR", prText, { id: "si-pr", click: () => this.open(pr.url), tip: pr.title, color: pr.state === "OPEN" ? t.done : t.muted }) : null,
       g.issue && g.github ? this.kv(t, "Issue", `#${g.issue}`, { id: "si-issue", click: () => this.open(`https://github.com/${g.github}/issues/${g.issue}`), tip: `${g.github}#${g.issue}` }) : null,
+      ...place,
     ]);
   }
 
@@ -411,24 +440,19 @@ export default class SessionInfo extends View {
     ]);
   }
 
-  toolsSection(t, info, now) {
+  toolsSection(t, info) {
     if (!info.transcript) return null;
     const skills = ranked(info.skills);
     const types = agentTypes(info.agents);
-    const bg = info.background ?? [];
     const rows = [
       this.kv(t, "Skills", skills.length ? skills.map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ") : "none used",
         { tip: info.skills_available != null ? `${info.skills_available} available` : undefined }),
       this.kv(t, "Subagents", types.length ? `${info.agents_total}: ${types.map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ")}` : "none",
         { tip: info.agents_available ? `${info.agents_available} types available` : undefined }),
       info.mcp?.length ? this.kv(t, "MCP", `${info.mcp.length} servers`, { tip: info.mcp.join("\n") }) : null,
-      ...bg.map((b, i) => h_flex().id(`si-bg-${i}`).gap(6).items_start()
-        .child(div().w(70).flex_none().text_color(t.working).child(i === 0 ? "Running" : ""))
-        .child(div().flex_1().min_w(0).whitespace_normal().child(`${b.kind}: ${b.desc ?? ""}`))
-        .child(div().flex_none().text_color(t.dim).child(ago(b.ts, now)))),
       info.hook_error ? this.kv(t, "Hook error", clip(info.hook_error, 200), { color: t.blocked }) : null,
     ];
-    const right = [skills.length && `${skills.length} skills`, info.agents_total && `${info.agents_total} agents`, bg.length && `${bg.length} running`].filter(Boolean).join(" · ");
+    const right = [skills.length && `${skills.length} skills`, info.agents_total && `${info.agents_total} agents`].filter(Boolean).join(" · ");
     return this.section(t, "tools", "Skills & agents", right, rows);
   }
 
@@ -441,7 +465,7 @@ export default class SessionInfo extends View {
       return h_flex().id(`si-f-${i}`).gap(6).cursor_pointer().hover((s) => s.bg(t.hover)).rounded(4)
         .on_click(() => this.copy(f, "path")).tooltip(`${f}\nClick to copy the path`)
         .child(div().flex_none().child(p.name))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(tilde(p.dir, home())));
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(tilde(p.dir, home())));
     }).concat(files.length > 15 ? [div().text_color(t.dim).child(`+${files.length - 15} more`)] : []));
   }
 

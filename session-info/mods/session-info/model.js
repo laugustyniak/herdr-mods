@@ -191,3 +191,33 @@ export function tabName(tab, title, ours) {
   if (!name || name === tab.name) return null;
   return !tab.named || tab.name === ours[tab.id] || LAUNCHER_NAME.test(tab.name) ? name : null;
 }
+
+// Every text size of the panel from one number, the body text (px at zoom 1), and the label column's width.
+export function textSizes(body) {
+  const n = Number(body) > 0 ? Number(body) : 14;
+  return { body: n, small: n - 1.5, title: n + 2, label: Math.round(n * 5.5) };
+}
+
+// Reference sections start collapsed; a section the person opened or closed keeps that.
+const SHUT_AT_FIRST = ["account", "id"];
+export function isShut(closed, id) {
+  return closed?.[id] ?? SHUT_AT_FIRST.includes(id);
+}
+
+const LEVELS = { 1: "Must", 2: "Should", 3: "Active, not today", 4: "Unrelated" };
+const SOURCES = { auto: "rated by model", manual: "set by you", tier: "from project tier" };
+
+// The priority line for a terminal's labels (`prio`, `prio.src`, `prio.reason`, `cel`: the quarterly goal).
+export function prioView(labels) {
+  const level = Number(labels?.prio);
+  if (!LEVELS[level]) return { level: null, title: "P–", note: "not rated yet", reason: "" };
+  const src = labels["prio.src"];
+  // The stored reason explains the model's rating, not one set by hand.
+  const reason = src === "manual" ? labels["prio.why"] : labels["prio.reason"];
+  return {
+    level,
+    title: `P${level} ${LEVELS[level]}`,
+    note: [labels.cel && `goal ${labels.cel}`, SOURCES[src]].filter(Boolean).join(" · "),
+    reason: reason || "",
+  };
+}
