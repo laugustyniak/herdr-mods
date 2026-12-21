@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hostLine, ago, span, when, tokens, priceFor, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes, planLine, limitsLine, clip, todoItems, tabName } from "../mods/session-info/model.js";
+import { hostLine, ago, span, when, tokens, priceFor, cost, totals, contextShare, warnings, machineOf, tilde, splitPath, ranked, agentTypes, planLine, limitsLine, clip, todoItems, tabName, prioView, isShut, textSizes } from "../mods/session-info/model.js";
 
 const PRICES = { "claude-opus-5": { input: 5, cache_write_5m: 6.25, cache_write_1h: 10, cache_read: 0.5, output: 25 },
   "claude-opus-5-5": { input: 4, cache_write_5m: 5, cache_write_1h: 8, cache_read: 0.2, output: 20 } };
@@ -107,4 +107,30 @@ test("tabName renames only tabs nobody else named, and only on a change", () => 
   assert.equal(tabName(tab("fix: login", true), "Plan", {}), null);
   assert.equal(tabName(tab("#22 archive fixes", true), "Plan", {}), null);
   assert.equal(tabName(tab("2", false), "  A   very long session title that goes on and on  ", {}), "A very long session title that goes on…");
+});
+
+test("prioView shows level, goal, source and reason", () => {
+  const v = prioView({ prio: "2", "prio.src": "auto", "prio.reason": "ACL draft", cel: "Q4-1" });
+  assert.deepEqual(v, { level: 2, title: "P2 Should", note: "goal Q4-1 · rated by model", reason: "ACL draft" });
+});
+
+test("prioView drops the model's reason once the priority is set by hand", () => {
+  assert.equal(prioView({ prio: "1", "prio.src": "manual", "prio.reason": "old" }).reason, "");
+  assert.equal(prioView({ prio: "1", "prio.src": "manual", "prio.reason": "old", "prio.why": "deadline" }).reason, "deadline");
+});
+
+test("prioView without a valid priority says so", () => {
+  for (const l of [undefined, {}, { prio: "0" }, { prio: "9" }, { prio: "x" }]) assert.equal(prioView(l).level, null);
+});
+
+test("isShut: reference sections start closed, a stored choice wins", () => {
+  assert.equal(isShut({}, "account"), true);
+  assert.equal(isShut({ account: false }, "account"), false);
+  assert.equal(isShut({}, "tldr"), false);
+  assert.equal(isShut({ tldr: true }, "tldr"), true);
+});
+
+test("textSizes scales from the body size and ignores bad values", () => {
+  assert.deepEqual(textSizes(16), { body: 16, small: 14.5, title: 18, label: 88 });
+  for (const bad of [undefined, 0, -3, "x"]) assert.equal(textSizes(bad).body, 14);
 });

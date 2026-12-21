@@ -43,3 +43,7 @@ email; it sends nothing anywhere but `gh`'s own call to GitHub.
   `props.address` pins one. It runs `hc get <address> --json` for the foreground pid, then the helper with
   `exec("python3", ["-c", source, ...], { on: machine })`, drops answers for an agent no longer shown, and
   polls every 5 s only while its block is on screen.
+- Reading order: what needs a decision (priority, warnings, TL;DR), what the agent is doing (messages newest
+  first, running, todo), where (git, files), then reference data (model, cost, skills, account, resume).
+- Priority comes live from `terminals()` labels: `prio` (1-4), `prio.src`, `prio.reason`, `prio.why`, `cel`.
+- All text sizes derive from `props.textSize` (`textSizes` in `model.js`); state is shown by font colour, never fills.
