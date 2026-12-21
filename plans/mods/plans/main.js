@@ -15,6 +15,7 @@ import {
   parseConfigToken,
   primaryWindows,
   statusTone,
+  textSizes,
 } from "./model.js";
 
 const DEFAULTS = {
@@ -234,7 +235,7 @@ export default class Plans extends View {
       .py(1)
       .rounded(4)
       .bg(bg)
-      .text_size(10)
+      .text_size(this.size.small)
       .font_semibold()
       .text_color(col)
       .child(label);
@@ -261,7 +262,7 @@ export default class Plans extends View {
       .gap(4)
       .when(highlight, (el) => el.px(5).py(1).rounded(4).bg(tint(col, "22")))
       .child(div().size(5).flex_none().rounded(3).bg(col))
-      .child(div().text_size(10).text_color(col).when(highlight, (el) => el.font_medium()).child(text));
+      .child(div().text_size(this.size.small).text_color(col).when(highlight, (el) => el.font_medium()).child(text));
   }
 
   llmCard(t, item, nowMs) {
@@ -291,8 +292,8 @@ export default class Plans extends View {
           .items_center()
           .justify_between()
           .gap(6)
-          .child(div().flex_1().truncate().text_size(12).font_medium().text_color(t.foreground).child(item.name || item.id))
-          .when(Boolean(fee), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(fee)))
+          .child(div().flex_1().truncate().text_size(this.size.body).font_medium().text_color(t.foreground).child(item.name || item.id))
+          .when(Boolean(fee), (el) => el.child(div().flex_none().text_size(this.size.small).text_color(t.muted).child(fee)))
           .child(this.badge(t, item.status, statusText)),
       )
       .when(wins.length > 0, (el) =>
@@ -310,7 +311,7 @@ export default class Plans extends View {
                       .items_center()
                       .justify_between()
                       .gap(6)
-                      .text_size(10.5)
+                      .text_size(this.size.small)
                       .child(div().truncate().text_color(t.muted).child(w.label))
                       .child(
                         h_flex()
@@ -330,7 +331,7 @@ export default class Plans extends View {
         el.child(
           v_flex()
             .gap(3)
-            .child(div().text_size(10.5).text_color(t.muted).child(formatUsageLine(item)))
+            .child(div().text_size(this.size.small).text_color(t.muted).child(formatUsageLine(item)))
             .when(Boolean(resetInfo.text), (r) => r.child(this.resetBadge(t, resetInfo.text, resetInfo.urgency))),
         ),
       );
@@ -352,8 +353,8 @@ export default class Plans extends View {
           .items_center()
           .justify_between()
           .gap(6)
-          .child(div().flex_1().truncate().text_size(11.8).text_color(item.status === "unconfigured" ? t.muted : t.foreground).child(item.name || item.id))
-          .child(div().flex_none().text_size(11).text_color(tone === "danger" || tone === "warn" ? toneColor(t, tone) : t.muted).child(formatUsageLine(item))),
+          .child(div().flex_1().truncate().text_size(this.size.body).text_color(item.status === "unconfigured" ? t.muted : t.foreground).child(item.name || item.id))
+          .child(div().flex_none().text_size(this.size.small).text_color(tone === "danger" || tone === "warn" ? toneColor(t, tone) : t.muted).child(formatUsageLine(item))),
       )
       .when(Boolean(resetInfo.text), (el) => el.child(this.resetBadge(t, resetInfo.text, resetInfo.urgency)))
       .when(hasBar, (el) => el.child(this.progressBar(t, item.percent_used, tone)));
@@ -366,16 +367,18 @@ export default class Plans extends View {
       .pb(2)
       .items_center()
       .justify_between()
-      .text_size(10.8)
+      .text_size(this.size.small)
       .font_semibold()
-      .text_color(t.dim)
+      .text_color(t.muted)
       .child(title)
-      .when(count !== null, (el) => el.child(div().text_color(t.dim).child(String(count))));
+      .when(count !== null, (el) => el.child(div().text_color(t.muted).child(String(count))));
     return clickable ? clickable(base) : base;
   }
 
   render() {
     const t = theme();
+    this.size = textSizes(this.cfg.text_size);
+    this.lineHeight = Number(this.cfg.line_height) || 1.5;
     const nowMs = Date.now();
     const data = cache.data;
     const spend = formatSpendSummary(data?.spend ?? [], data?.spend_unavailable ?? 0);
@@ -388,7 +391,8 @@ export default class Plans extends View {
       .bg(t.chrome)
       .border_l(1)
       .border_color(t.border)
-      .text_size(12.5)
+      .text_size(this.size.body)
+      .line_height(this.lineHeight)
       // Sticky header
       .child(
         v_flex()
@@ -404,12 +408,12 @@ export default class Plans extends View {
               .items_center()
               .justify_between()
               .gap(8)
-              .child(div().text_size(11.5).font_semibold().text_color(t.dim).child("Plans & Usage"))
+              .child(div().text_size(this.size.small).font_semibold().text_color(t.muted).child("Plans & Usage"))
               .child(
                 h_flex()
                   .gap(8)
                   .items_center()
-                  .when(Boolean(age), (el) => el.child(div().text_size(10.5).text_color(t.dim).child(age)))
+                  .when(Boolean(age), (el) => el.child(div().text_size(this.size.small).text_color(t.muted).child(age)))
                   .child(
                     div()
                       .id("plans-refresh")
@@ -417,7 +421,7 @@ export default class Plans extends View {
                       .py(1)
                       .rounded(4)
                       .cursor_pointer()
-                      .text_size(12)
+                      .text_size(this.size.body)
                       .text_color(cache.loading ? t.working : t.muted)
                       .hover((s) => s.bg(t.hover).text_color(t.foreground))
                       .tooltip("Odśwież limity i koszty")
@@ -432,7 +436,7 @@ export default class Plans extends View {
                 .items_center()
                 .justify_between()
                 .gap(6)
-                .child(div().truncate().text_size(13).font_semibold().text_color(t.foreground).child(spend.text || "Koszty MTD"))
+                .child(div().truncate().text_size(this.size.title).font_semibold().text_color(t.foreground).child(spend.text || "Koszty MTD"))
                 .when(spend.missingCount > 0, (m) =>
                   m.child(
                     div()
@@ -441,7 +445,7 @@ export default class Plans extends View {
                       .py(1)
                       .rounded(4)
                       .bg(tint(t.working, "22"))
-                      .text_size(10)
+                      .text_size(this.size.small)
                       .text_color(t.working)
                       .tooltip("Część płatnych źródeł nie odpowiedziała")
                       .child(`-${spend.missingCount} src`),
@@ -453,8 +457,8 @@ export default class Plans extends View {
             h_flex()
               .items_center()
               .gap(10)
-              .text_size(9.5)
-              .text_color(t.dim)
+              .text_size(this.size.small)
+              .text_color(t.muted)
               .child("Reset:")
               .child(h_flex().items_center().gap(3).child(div().size(5).rounded(3).bg(t.blocked)).child("pilny"))
               .child(h_flex().items_center().gap(3).child(div().size(5).rounded(3).bg(t.working)).child("wkrótce"))
@@ -473,7 +477,7 @@ export default class Plans extends View {
             .bg(tint(t.blocked, "1f"))
             .border(1)
             .border_color(tint(t.blocked, "55"))
-            .text_size(11)
+            .text_size(this.size.small)
             .text_color(t.blocked)
             .child(cache.error),
         ),
@@ -491,7 +495,7 @@ export default class Plans extends View {
           .mode("always")
           .track_scroll(this.scroll)
           .when(!data && !cache.error, (el) =>
-            el.child(div().px(6).py(8).text_size(11.5).text_color(t.dim).child("Ładowanie limitów z command.lab…")),
+            el.child(div().px(6).py(8).text_size(this.size.small).text_color(t.muted).child("Ładowanie limitów z command.lab…")),
           )
           .when(llm.length > 0, (el) =>
             el
@@ -539,8 +543,8 @@ export default class Plans extends View {
           .border_t(1)
           .border_color(t.border)
           .cursor_pointer()
-          .text_size(11)
-          .text_color(t.dim)
+          .text_size(this.size.small)
+          .text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => this.openDashboard())
           .child("Otwórz dashboard")

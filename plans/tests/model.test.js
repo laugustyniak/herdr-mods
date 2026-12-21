@@ -19,6 +19,7 @@ import {
   resetUrgency,
   resolveResetTimestamp,
   statusTone,
+  textSizes,
 } from "../mods/plans/model.js";
 
 test("parseConfigToken prefers read_token and strips quotes and comments", () => {
@@ -161,4 +162,10 @@ test("nextMonthlyResetMs, resolveResetTimestamp, resetUrgency, and formatWindowR
   const wInfo = formatWindowResetInfo({ label: "5h", resets_at: new Date(now + 20 * 60_000).toISOString() }, now);
   assert.equal(wInfo.urgency, "urgent");
   assert.match(wInfo.text, /^20m \(\d{2}:\d{2}\)$/);
+});
+
+test("textSizes scales every size from the body size and falls back to 14", () => {
+  assert.deepEqual(textSizes(16), { body: 16, small: 14.5, title: 18 });
+  assert.deepEqual(textSizes(undefined), { body: 14, small: 12.5, title: 16 });
+  assert.deepEqual(textSizes("x"), { body: 14, small: 12.5, title: 16 });
 });
