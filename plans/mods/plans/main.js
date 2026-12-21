@@ -228,13 +228,8 @@ export default class Plans extends View {
   badge(t, status, label) {
     const tone = statusTone(status);
     const col = toneColor(t, tone);
-    const bg = tone === "muted" ? t.raised : tint(col, "24");
     return div()
       .flex_none()
-      .px(5)
-      .py(1)
-      .rounded(4)
-      .bg(bg)
       .text_size(this.size.small)
       .font_semibold()
       .text_color(col)
@@ -260,7 +255,6 @@ export default class Plans extends View {
       .flex_none()
       .items_center()
       .gap(4)
-      .when(highlight, (el) => el.px(5).py(1).rounded(4).bg(tint(col, "22")))
       .child(div().size(5).flex_none().rounded(3).bg(col))
       .child(div().text_size(this.size.small).text_color(col).when(highlight, (el) => el.font_medium()).child(text));
   }
@@ -441,10 +435,6 @@ export default class Plans extends View {
                   m.child(
                     div()
                       .flex_none()
-                      .px(5)
-                      .py(1)
-                      .rounded(4)
-                      .bg(tint(t.working, "22"))
                       .text_size(this.size.small)
                       .text_color(t.working)
                       .tooltip("Część płatnych źródeł nie odpowiedziała")
@@ -474,7 +464,6 @@ export default class Plans extends View {
             .px(8)
             .py(6)
             .rounded(6)
-            .bg(tint(t.blocked, "1f"))
             .border(1)
             .border_color(tint(t.blocked, "55"))
             .text_size(this.size.small)
