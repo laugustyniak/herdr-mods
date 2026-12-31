@@ -42,13 +42,18 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   get hues as far as can be from the status and priority colours and from each
   other (`farHues`), the directory the theme's steel blue (ansi4, not
   saturated). A hash of the value picks one of three shades (`shades`).
-- Then the report, at most 3 lines, cut from the front (the question is at the
-  end), muted; in page mode the note, and the priority reason on one line.
+- Then the next line (label `next`, written by herdr-prio: one sentence on what
+  the session needs), text colour, one line cut at the end (two on the chosen
+  card). Then the report, at most 3 lines, cut from the front (the question is at
+  the end), muted; in page mode the note, and the priority reason on one line.
+  Without a `next` label the report is the line. `tileParts` in `model.js` says
+  what a card shows, for drawing and for its height alike.
 - Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
   fades with age: text colour under an hour, halfway to muted under a day,
   then muted (`freshColor`).
-- Density: `alt-c` switches comfortable (report of 3 lines, reason) and compact
-  (1 line, no reason); kept in `localStorage`.
+- Density: `alt-c` switches comfortable (next line, report of 3 lines, reason)
+  and compact (only the next line, else 1 line of the report; no reason); the
+  chosen card is always comfortable. Kept in `localStorage`.
 - Grouping puts a small heading with a count and a rule above each group; the
   heading of the first row drawn stays on top while the list moves.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
@@ -62,7 +67,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
 ## How it behaves
 
-- Type to filter (repo, space, tab, branch, text, short name, `topic` label).
+- Type to filter (repo, space, tab, branch, text, short name, `topic` and
+  `next` labels).
   Every word must match: as a substring, else (words without digits) with one
   typo in a word of 4-7 letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
   parts too). Up/Down move, Enter goes

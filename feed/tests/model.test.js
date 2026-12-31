@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -775,4 +775,35 @@ test("chipLabel: ¬ for a negated chip, but not a second minus on -working", () 
   assert.equal(chipLabel("p:1", "P1", true), "¬ P1");
   assert.equal(chipLabel("-working", "−work", true), "working");
   assert.equal(chipLabel("-working", "−work", false), "−work");
+});
+
+const tile = { text: "Long report.", next: "Say whether to merge.", note: "n", reason: "why", ctx: 50 };
+const partsOf = (opts, r = tile) => {
+  const p = tileParts(r, opts);
+  return [p.next, p.text, p.lines, p.note, p.reason];
+};
+
+test("tileParts: compact shows only the next line, the chosen tile and comfortable the long form", () => {
+  assert.deepEqual(partsOf({ compact: true, page: true }), ["Say whether to merge.", null, 1, "n", ""]);
+  const long = ["Say whether to merge.", "Long report.", 3, "n", "why"];
+  assert.deepEqual(partsOf({ compact: true, on: true, page: true }), long);
+  assert.deepEqual(partsOf({ compact: false, page: true }), long);
+  // Note and reason are the page's; the popup says the reason in its footer.
+  assert.deepEqual(partsOf({ compact: false }), ["Say whether to merge.", "Long report.", 3, "", ""]);
+});
+
+test("tileParts: without a next line the report stands in", () => {
+  const r = { text: "Long report." };
+  assert.deepEqual(partsOf({ compact: true }, r), ["", "Long report.", 1, "", ""]);
+  assert.deepEqual(partsOf({ compact: false }, { text: "" }), ["", "", 3, "", ""]);
+  // Long form with a next line and nothing said: no empty "…" under it.
+  assert.deepEqual(partsOf({ compact: false }, { next: "x" }), ["x", null, 3, "", ""]);
+});
+
+test("rowHeight: the next line is one line, two on the chosen tile", () => {
+  const per = charsPerLine(486), next = "x".repeat(per + 5);
+  const h = (x) => rowHeight(x, per);
+  assert.equal(h({ next, text: null }), h({ text: "x" }));
+  assert.equal(h({ next, text: "x" }) - h({ text: "x" }), 5 + 19.5);
+  assert.equal(h({ next, wrap: 2, text: "x" }) - h({ text: "x" }), 5 + 2 * 19.5);
 });

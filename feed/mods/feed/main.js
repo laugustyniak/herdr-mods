@@ -26,7 +26,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -485,6 +485,7 @@ export default class Feed extends View {
         done: t?.labels?.["triage.done"] ?? "",
         snooze: t?.labels?.["triage.snooze"] ?? "",
         note: t?.labels?.["triage.note"] ?? "",
+        ...adviceOf(t?.labels),
         since: s.since || t?.status_ms || 0,
         branch: p?.branch ?? null,
         cwd: s.cwd ?? cwd,
@@ -591,10 +592,11 @@ export default class Feed extends View {
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
+      ...adviceOf(got.labels),
       ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx", "reason", "next"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -625,6 +627,7 @@ export default class Feed extends View {
         snooze: s.snooze ?? "",
         note: s.note ?? "",
         ctx: s.ctx ?? null,
+        next: s.next ?? "",
       };
     });
   }
@@ -634,14 +637,14 @@ export default class Feed extends View {
     return this.width / (Number(settings()?.zoom) || 1);
   }
 
-  reportLines() {
-    return this.compact ? 1 : REPORT_LINES;
+  parts(r, on) {
+    return tileParts(r, { compact: this.compact, on, page: this.page });
   }
 
   // About how tall a card is, for the window the list shows.
-  height(r) {
-    const shown = this.page && !this.compact ? r : { text: r.text, ctx: r.ctx, note: this.page ? r.note : "" };
-    return rowHeight(shown, charsPerLine(this.wide()), this.reportLines()) + GAP;
+  height(r, on) {
+    const parts = this.parts(r, on);
+    return rowHeight(parts, charsPerLine(this.wide()), parts.lines) + GAP;
   }
 
   // Where a session is: status, host, repo, space/tab, then branch (and worktree) and folder. Each
@@ -722,8 +725,10 @@ export default class Feed extends View {
     const marked = this.marks.has(r.address);
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     const surface = on ? o.selected : o.card;
+    const parts = this.parts(r, on);
+    const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
-    const report = clipStart(r.text, charsPerLine(this.wide()) * this.reportLines() - 8);
+    const report = parts.text == null ? null : clipStart(parts.text, perLine * parts.lines - 8);
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
@@ -765,10 +770,14 @@ export default class Feed extends View {
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
         .child(div().h(2).rounded(1).w(`${r.ctx}%`).bg(r.ctx >= 80 ? o.t.ansi3 : o.t.dim)))))
       .child(this.where(o, r))
-      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * this.reportLines()).overflow_hidden().text_color(o.muted)
-        .when(!report, (el) => el.italic()).child(report || "…"))
-      .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
-      .when(this.page && !this.compact && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
+      // What the session needs, in one sentence; as tall as height() counts it.
+      .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
+        .h(19.5 * Math.min(parts.wrap, Math.max(1, Math.ceil(parts.next.length / perLine)))).overflow_hidden().text_color(o.fg)
+        .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
+      .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
+        .when(!report, (el) => el.italic()).child(report || "…")))
+      .when(Boolean(parts.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${parts.note}`)))
+      .when(Boolean(parts.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(parts.reason)));
   }
 
   render() {
@@ -813,7 +822,7 @@ export default class Feed extends View {
 
     // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
     // window starting inside a group keeps that group's heading on top.
-    const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
+    const size = (i) => (list[i].row ? this.height(list[i].row, list[i].row === sel) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
     this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
     // "other" only marks where the unfolded working ones end: there is nothing to fold.

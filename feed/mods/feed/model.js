@@ -213,11 +213,28 @@ export const REPORT_LINES = 3;
 // borders and indent take 83 px, a 13px letter a little under 6.3.
 export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.3));
 
+// What a tile says under where it is. The next line (label `next`) leads; the report and the
+// priority reason follow on the chosen tile and in comfortable density, and a compact tile without
+// a next line shows one line of the report. `text` null: no report at all. Note and reason are the
+// page's (the popup says the chosen row's reason in its footer). `wrap`: lines the next line takes.
+export function tileParts({ next = "", text = "", note = "", reason = "", ctx = null }, { compact, on = false, page = false }) {
+  const long = !compact || on;
+  return {
+    next, wrap: on ? 2 : 1,
+    text: long ? (text || !next ? text : null) : next ? null : text,
+    lines: long ? REPORT_LINES : 1,
+    note: page ? note : "",
+    reason: long && page ? reason : "",
+    ctx,
+  };
+}
+
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
-// is (39), the report, then the note and the reason where shown, 5 px between each.
-export function rowHeight({ text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
+// is (39), then the next line, the report, the note and the reason where shown, 5 px between each.
+export function rowHeight({ next = "", wrap = 1, text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
+  return 22 + 23 + 39 + 5 + (next ? 5 + lines(next, wrap) * 19.5 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
+    + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 
 export function ago(ms, now) {
@@ -275,6 +292,12 @@ export function focusWords(text) {
 export function focusHit(r, words) {
   const hay = [r.name, r.repo, r.branch, r.space, r.text].filter(Boolean).join(" ").toLowerCase();
   return words.some((w) => hay.includes(w));
+}
+
+// What the tile says from the session's labels, as flat strings: `next` (herdr-prio), one sentence
+// on what it needs.
+export function adviceOf(labels) {
+  return { next: String(labels?.next ?? "").trim() };
 }
 
 // A tier label ("1", "T1", 1) as 1..9, else null (as in deck).
@@ -423,7 +446,7 @@ function wordsOf(hay) {
 export function matches(r, filter) {
   const asked = String(filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!asked.length) return true;
-  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic].join(" ").toLowerCase();
+  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic, r.next].join(" ").toLowerCase();
   let words;
   return asked.every((w) => {
     if (hay.includes(w)) return true;
