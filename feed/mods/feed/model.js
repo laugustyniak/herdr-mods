@@ -128,12 +128,26 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-// The colour, moved towards `toward` only as far as it takes to read at 4.5:1 on bg.
-export function readable(color, bg, toward) {
+// The colour, moved towards `toward` only as far as it takes to read at `min`:1 on bg.
+export function readable(color, bg, toward, min = 4.5) {
   if (![color, bg, toward].every(rgb)) return color;
   let out = color;
-  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < 4.5; t += 0.05) out = mix(color, toward, t);
+  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < min; t += 0.05) out = mix(color, toward, t);
   return out;
+}
+
+// A rated card's colours from its P pill's: the outline at 3:1 (a line, not text), the name text
+// tinted towards it and still readable.
+export function prioLook(color, surface, fg) {
+  return { edge: readable(color, surface, fg, 3), name: readable(mix(fg, color, 0.35), surface, fg) };
+}
+
+// A card's border. Thick is the selection or a mark, thin the priority (edge; none when unrated):
+// the accent is the hue of a P pill in some themes, so the width has to tell them apart.
+export function cardBorder({ on, marked, edge, accent, half, surface }) {
+  if (on) return { width: 2, color: accent };
+  if (marked) return { width: 2, color: half };
+  return { width: 1, color: edge ?? surface };
 }
 
 // [under an hour, under a day, older or unknown]: the time of a reply fades with its age.
@@ -749,4 +763,95 @@ function flip(filter, token) {
     if (set.length) words.push(kind + [...new Set(set)].sort().join(","));
   } else if (!on) words.push(token);
   return words.join(" ");
+}
+
+// Flow: after a reply in the session opened from Feed, open the next one. follow = { address, was, at }:
+// the session opened, its status then, when. flowStep watches for it to turn working while it still has
+// the keyboard, within FLOW_WINDOW_MS; userSentSince says whether that was the user's doing; flowBlock is
+// asked again right before the jump. busy: a field of Feed has the keyboard or a close waits, so not now.
+// agents carry focused = whether the session has the keyboard (holds()).
+// -> { go: address } | { done: true } | { stop: why } | null (keep waiting).
+export const FLOW_WINDOW_MS = 10 * 60 * 1000;
+export function flowStep(follow, agents, shown, { now, busy = false } = {}) {
+  if (!follow) return null;
+  const a = agents.find((x) => x.address === follow.address);
+  if (!a) return { stop: "gone" };
+  if (follow.was === "working") return { stop: "working" };
+  // One turn is watched: once it ended (or its jump was called off), a later one isn't a reply.
+  if (follow.over || (follow.worked && a.status !== "working")) return { stop: "over" };
+  // agent.focus is applied after go() returns: a look right after opening finds the keyboard still elsewhere.
+  if (!a.focused) return now - follow.at < 1000 ? null : { stop: "switched" };
+  if (now - follow.at > FLOW_WINDOW_MS) return { stop: "late" };
+  if (a.status !== "working" || busy) return null;
+  const next = flowNext(shown, follow.address);
+  return next ? { go: next.address } : { done: true };
+}
+
+// The row flow opens: the first that isn't working, isn't the one left and wasn't just settled (skip:
+// their labels are read again only later).
+export function flowNext(shown, from, skip = []) {
+  return shown.find((r) => r.status !== "working" && r.address !== from && !skip.includes(r.address));
+}
+
+// Why flow must not jump away from `from` right now, else null. A jump moves the keyboard, so keys
+// meant for one session would land in another. settle: alt-d / alt-p, pressed in Feed itself, so a
+// field has the keyboard there and no reply is involved. focused is the host's focused(), which still
+// names the terminal underneath while a mod's field has the keyboard: only `typing` tells that.
+export function flowBlock({ flow, asking, noting, typing, active, focused, from, status, userSentSince, draft, settle = false }) {
+  if (!flow) return "off";
+  if (asking) return "asking";
+  if (noting) return "noting";
+  if (!active) return "inactive";
+  if (!holds(focused, from)) return "switched";
+  if (settle) return null;
+  if (typing) return "typing";
+  if (status !== "working") return "not working";
+  if (!userSentSince) return "no message";
+  // Unknown (null) counts as unsent text.
+  return draft === false ? null : "draft";
+}
+
+// Whether the keyboard's terminal is this one, by the full address ("machine/t7" is not "t7"). A shown
+// replacement takes the pane's place. focused().agent says nothing: it names some agent even on a shell.
+export function holds(f, address) {
+  return (f?.shown ?? f?.terminal) === address;
+}
+
+// Whether a Claude Code transcript (jsonl tail) holds a message a person wrote after `at` (ms). Task
+// notifications, hooks, tool results and other agents' `hc send` are not one; without `origin` neither.
+export function userSentSince(tail, at) {
+  return String(tail ?? "").split("\n").some((line) => {
+    if (!line.includes('"human"')) return false;
+    let o;
+    try { o = JSON.parse(line); } catch { return false; }
+    if (o?.type !== "user" || o.origin?.kind !== "human" || o.isMeta || o.isSidechain || o.isCompactSummary) return false;
+    const c = o.message?.content;
+    if (Array.isArray(c) && c.some((p) => p?.type === "tool_result")) return false;
+    const text = typeof c === "string" ? c : (c ?? []).filter((p) => p?.type === "text").map((p) => p.text).join("\n");
+    return Boolean(text.trim()) && !/^\s*<hc[\s>]/.test(text) && Date.parse(o.timestamp) > at;
+  });
+}
+
+// After when the user's message has to be written: the follow, and the working spell on now (since:
+// when the agent's state last changed; the host's hook may run a little after the message is written).
+// A turn too short to be seen leaves the watch on, so its message must not count for a later one.
+const SPELL_SLACK_MS = 10000;
+export const proofFrom = (followAt, since) => Math.max(followAt, (since ?? 0) - SPELL_SLACK_MS);
+
+// inputDraft of a screen that took `took` ms to read; a slow one misses what was typed meanwhile.
+export const DRAFT_FRESH_MS = 300;
+export const draftOf = (screen, took) => (took > DRAFT_FRESH_MS ? null : inputDraft(screen));
+
+// Whether Claude Code's input box, "❯ …" between two rules on its screen, holds unsent text (a greyed
+// suggestion reads as text too). Null when there is no whole box to look at.
+const RULE = /^\s*─{3,}/;
+export function inputDraft(screen) {
+  const lines = String(screen ?? "").split("\n");
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!lines[i].startsWith("❯") || !RULE.test(lines[i - 1])) continue;
+    const end = lines.findIndex((l, j) => j > i && RULE.test(l));
+    if (end < 0) return null;
+    return Boolean([lines[i].slice(1), ...lines.slice(i + 1, end)].join("").trim());
+  }
+  return null;
 }

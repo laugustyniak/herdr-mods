@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -860,4 +860,155 @@ test("nextLines: the chosen tile takes the second line before the estimate is fu
   assert.equal(nextLines("x".repeat(90), 2, 50), 2);
   // The others are one line, cut with "…".
   assert.equal(nextLines("x".repeat(90), 1, 80), 1);
+});
+
+test("flowStep: a reply in the session opened from Feed moves to the first waiting row", async () => {
+  const { flowStep, FLOW_WINDOW_MS } = await import("../mods/feed/model.js");
+  const shown = [{ address: "a", status: "blocked" }, { address: "b", status: "working" }, { address: "c", status: "idle" }];
+  const follow = { address: "a", was: "blocked", at: 1000 };
+  const live = (status, focused = true) => [{ address: "a", status, focused }];
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 2000 }), { go: "c" });
+  // Right after opening, the host may not have moved the keyboard there yet.
+  assert.equal(flowStep(follow, live("blocked", false), shown, { now: 1004 }), null);
+  // Still waiting: nothing yet.
+  assert.equal(flowStep(follow, live("blocked"), shown, { now: 2000 }), null);
+  // Moved to another terminal, a field has the keyboard, too late, nothing followed, gone: stop following.
+  assert.deepEqual(flowStep(follow, live("working", false), shown, { now: 2000 }), { stop: "switched" });
+  assert.equal(flowStep(follow, live("working"), shown, { now: 2000, busy: true }), null);
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 1000 + FLOW_WINDOW_MS + 1 }), { stop: "late" });
+  assert.equal(flowStep(null, live("working"), shown, { now: 2000 }), null);
+  assert.deepEqual(flowStep(follow, [], shown, { now: 2000 }), { stop: "gone" });
+  // Opened while already working: not a reply.
+  assert.deepEqual(flowStep({ ...follow, was: "working" }, live("working"), shown, { now: 2000 }), { stop: "working" });
+  // Nothing left to answer.
+  assert.deepEqual(flowStep(follow, live("working"), [shown[0], shown[1]], { now: 2000 }), { done: true });
+});
+
+test("holds: the keyboard's terminal is exactly this address", async () => {
+  const { holds } = await import("../mods/feed/model.js");
+  assert.equal(holds({ terminal: "t5", shown: null }, "t5"), true);
+  assert.equal(holds({ terminal: "lukasz-workstation/t7z" }, "lukasz-workstation/t7z"), true);
+  assert.equal(holds({ terminal: "t6" }, "t5"), false);
+  assert.equal(holds(null, "t5"), false);
+  // The same id on two machines is two sessions.
+  assert.equal(holds({ terminal: "t60" }, "lukasz-workstation/t60"), false);
+  assert.equal(holds({ terminal: "lukasz-workstation/t60" }, "t60"), false);
+  // A shown replacement has the keyboard, not the pane's own terminal.
+  assert.equal(holds({ terminal: "t5", shown: "t9" }, "t5"), false);
+  assert.equal(holds({ terminal: "t5", shown: "t9" }, "t9"), true);
+  // `agent` names some agent even when the keyboard is elsewhere.
+  assert.equal(holds({ terminal: "t6", agent: "t5" }, "t5"), false);
+  assert.equal(holds({ terminal: null, agent: "t5" }, "t5"), false);
+});
+
+test("flowBlock: each input alone keeps flow from jumping", async () => {
+  const { flowBlock } = await import("../mods/feed/model.js");
+  const ok = { flow: true, asking: false, noting: false, typing: false, active: true, focused: { terminal: "t5" }, from: "t5", status: "working", userSentSince: true, draft: false };
+  assert.equal(flowBlock(ok), null);
+  const cases = [
+    [{ flow: false }, "off"], [{ asking: true }, "asking"], [{ noting: true }, "noting"], [{ typing: true }, "typing"],
+    [{ active: false }, "inactive"], [{ focused: { terminal: "t6" } }, "switched"], [{ focused: null }, "switched"],
+    [{ status: "blocked" }, "not working"], [{ status: undefined }, "not working"], [{ userSentSince: false }, "no message"],
+    [{ draft: true }, "draft"], [{ draft: null }, "draft"],
+  ];
+  for (const [change, why] of cases) assert.equal(flowBlock({ ...ok, ...change }), why);
+  // alt-d / alt-p: pressed in Feed, on a session in any state.
+  const settle = { ...ok, settle: true, typing: true, status: "idle", userSentSince: false, draft: null };
+  assert.equal(flowBlock(settle), null);
+  for (const [change, why] of cases.slice(0, 3)) assert.equal(flowBlock({ ...settle, ...change }), why);
+  assert.equal(flowBlock({ ...settle, active: false }), "inactive");
+  assert.equal(flowBlock({ ...settle, focused: { terminal: "t6" } }), "switched");
+});
+
+test("flowNext: the first row not working, not the one left, not just settled", async () => {
+  const { flowNext } = await import("../mods/feed/model.js");
+  const shown = [{ address: "a", status: "idle" }, { address: "b", status: "working" }, { address: "c", status: "done" }, { address: "d", status: "idle" }];
+  assert.equal(flowNext(shown, "a").address, "c");
+  assert.equal(flowNext(shown, "a", ["a", "c"]).address, "d");
+  assert.equal(flowNext(shown, "a", ["a", "c", "d"]), undefined);
+});
+
+test("userSentSince: only what a person wrote after the session was opened", async () => {
+  const { userSentSince } = await import("../mods/feed/model.js");
+  const at = Date.parse("2026-12-31T10:00:00.000Z");
+  const entry = (more) => JSON.stringify({ type: "user", origin: { kind: "human" }, timestamp: "2026-12-31T10:00:05.000Z", message: { content: "go on" }, ...more });
+  assert.equal(userSentSince(`cut {"x\n${entry({})}`, at), true);
+  assert.equal(userSentSince(entry({ message: { content: [{ type: "text", text: "see this" }] } }), at), true);
+  for (const no of [
+    { timestamp: "2026-12-31T09:59:59.000Z" },
+    { origin: { kind: "task-notification" }, message: { content: "<task-notification>x" } },
+    { origin: undefined },
+    { isMeta: true },
+    { isSidechain: true },
+    { isCompactSummary: true },
+    { message: { content: [{ type: "tool_result", content: "yes" }] } },
+    { message: { content: '<hc from="t1">do it' } },
+    { message: { content: "  " } },
+    { type: "assistant" },
+  ]) assert.equal(userSentSince(entry(no), at), false, JSON.stringify(no));
+  assert.equal(userSentSince("", at), false);
+});
+
+test("inputDraft: whether Claude Code's input box holds unsent text", async () => {
+  const { inputDraft } = await import("../mods/feed/model.js");
+  const screen = (...box) => ["❯ an earlier message", "working…", "──────────── b (Branch 2) ─", ...box, "────────────", "  main @main"].join("\n");
+  assert.equal(inputDraft(screen("❯\u00a0")), false);
+  assert.equal(inputDraft(screen("❯\u00a0and one more thing")), true);
+  assert.equal(inputDraft(screen("❯ ", "  second line")), true);
+  // No box (a permission dialog, another program), or cut off: not known.
+  assert.equal(inputDraft("Do you want to proceed?\n❯ 1. Yes\n  2. No"), null);
+  assert.equal(inputDraft("────\n❯ typed"), null);
+  assert.equal(inputDraft(""), null);
+});
+
+test("prioLook: on ink and gruvbox the edge reads at 3:1 and the name at 4.5:1", () => {
+  // P1..P3 are ansi1, ansi3, ansi4 (prio.js), P4 the dim grey.
+  const pills = { ink: ["#e58c9a", "#d9be82", "#91b6ee"], gruvbox: ["#cc241d", "#d79921", "#458588"] };
+  for (const [theme, { popover, fg, dim }] of Object.entries(THEMES)) {
+    // The chosen card, the lightest of the three surfaces: what reads there reads on all.
+    const card = mix(popover, fg, 0.095);
+    for (const color of [...pills[theme], dim]) {
+      const { edge, name } = prioLook(color, card, fg);
+      assert.ok(contrast(edge, card) >= 3, `${theme} edge ${color}: ${edge}`);
+      assert.ok(contrast(name, card) >= 4.5, `${theme} name ${color}: ${name}`);
+      assert.notEqual(name, fg);
+    }
+  }
+});
+
+test("cardBorder: selection and marks are thicker than a priority, unrated stays neutral", () => {
+  const c = { edge: "#111111", accent: "#222222", half: "#333333", surface: "#444444" };
+  assert.deepEqual(cardBorder({ ...c, on: true, marked: true }), { width: 2, color: c.accent });
+  assert.deepEqual(cardBorder({ ...c, on: false, marked: true }), { width: 2, color: c.half });
+  assert.deepEqual(cardBorder({ ...c, on: false, marked: false }), { width: 1, color: c.edge });
+  assert.deepEqual(cardBorder({ ...c, edge: undefined, on: false, marked: false }), { width: 1, color: c.surface });
+});
+
+test("draftOf: a screen that took too long to arrive says nothing about the input box", () => {
+  const empty = "────\n❯ \n────";
+  assert.equal(draftOf(empty, 20), false);
+  // Keys typed while it was on its way aren't on it.
+  assert.equal(draftOf(empty, 8000), null);
+  assert.equal(draftOf(empty, 301), null);
+});
+
+test("flowStep: the watch for a reply ends with the first working turn", () => {
+  const shown = [{ address: "b", status: "idle" }];
+  const follow = { address: "a", was: "idle", at: 1000, worked: true };
+  const live = (status) => [{ address: "a", status, focused: true }];
+  assert.deepEqual(flowStep(follow, live("done"), shown, { now: 9000 }), { stop: "over" });
+  // Latched: a later self-wake finds it over, so does a cancelled proof.
+  assert.deepEqual(flowStep({ ...follow, worked: false, over: true }, live("working"), shown, { now: 60000 }), { stop: "over" });
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 9000 }), { go: "b" });
+});
+
+test("proofFrom: the message must belong to the working spell on now", () => {
+  const at = Date.parse("2026-12-31T10:00:00.000Z");
+  const sent = JSON.stringify({ type: "user", origin: { kind: "human" }, timestamp: "2026-12-31T10:00:05.000Z", message: { content: "go" } });
+  // The reply's own turn: working since about the moment it was sent.
+  assert.equal(userSentSince(sent, proofFrom(at, at + 5400)), true);
+  // A turn too short to be seen, then a background task wakes the agent minutes later.
+  assert.equal(userSentSince(sent, proofFrom(at, at + 180000)), false);
+  // No time from the host: from when it was opened.
+  assert.equal(proofFrom(at, null), at);
 });

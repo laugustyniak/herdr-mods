@@ -24,9 +24,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -74,6 +74,7 @@ let tagging = false;
 let tagTried = 0;
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
+const getAgent = (address) => hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
 
 // Prints "<transcript> <size> <mtime>", then the transcript's tail unless that line equals $3
@@ -117,6 +118,11 @@ export default class Feed extends View {
     this.view = this.views.findIndex((v) => this.inView(v));
     this.width = 800;
     this.compact = localStorage.getItem("density") === "compact";
+    // Flow (page): after a reply in the session opened from here, the next one opens by itself.
+    this.flow = this.page && localStorage.getItem("flow") === "on";
+    this.follow = null;
+    // The jump waiting out its breath: one at a time.
+    this.pending = null;
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
     this.repos = repos;
@@ -124,6 +130,7 @@ export default class Feed extends View {
     this.input = InputState.new({ placeholder: "Type to filter…" });
     this.input.on("change", (_e, cx) => {
       this.cancelAsk();
+      this.stopJump();
       // Writing a note reuses the filter box: what is typed is the note, the filter waits.
       if (this.noting) return;
       this.setFilter(this.input.value());
@@ -139,6 +146,7 @@ export default class Feed extends View {
       // focus of the filter says nothing; its clicks cancel.
       if (this.page || input !== this.input) this.cancelAsk();
       this.closing = false;
+      this.field = input;
       this.keep = input;
       current = this;
     };
@@ -148,6 +156,10 @@ export default class Feed extends View {
         if (!this.closing) this.keep.focus();
       });
     };
+    // Flow waits while one of Feed's fields has the keyboard (focused() doesn't say so). By field: the
+    // other's focus may come before this one's blur.
+    const left = (input) => () => this.field === input && (this.field = null);
+    this.input.on("blur", left(this.input));
     if (!this.page) {
       this.input.on("blur", back);
       this.input.focus();
@@ -159,7 +171,8 @@ export default class Feed extends View {
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
       this.fin.on("focus", own(this.fin));
-      this.fin.on("change", () => this.cancelAsk());
+      this.fin.on("blur", left(this.fin));
+      this.fin.on("change", () => (this.cancelAsk(), this.stopJump()));
       this.fin.on("submit", () => (this.cancelAsk(), this.saveFocus()));
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
@@ -172,6 +185,8 @@ export default class Feed extends View {
       // The first round starts after the first draw, so it knows which rows are in view.
       this.tasks.push(cx.timer.after(50, (cx) => this.poll(cx)));
       this.tasks.push(cx.timer.every(POLL_MS, (cx) => this.poll(cx)));
+      // The followed session is looked at every second, so the hop comes right after the reply.
+      if (this.page) this.tasks.push(cx.timer.every(1000, (cx) => this.flowTick(cx)));
     }
     // Esc, tab and the rest come from keys.json (the app takes them before the popup); the open
     // popup gets them, a closed one drops them.
@@ -197,6 +212,7 @@ export default class Feed extends View {
 
   setFilter(text) {
     this.ask("cancel");
+    this.stopJump();
     this.filter = text;
     this.sel = null;
     this.at = 0;
@@ -251,6 +267,8 @@ export default class Feed extends View {
   }
 
   command(c) {
+    // Any key of Feed's means the user is busy here: a waiting jump is off.
+    this.stopJump();
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
@@ -269,6 +287,18 @@ export default class Feed extends View {
     else if ((c === "done" || c === "snooze") && this.page && targets.length) {
       this.label(targets, `triage.${c}=${dayISO(Date.now(), c === "snooze" ? 1 : 0)}`);
       this.marks.clear();
+      // In flow, settling the open session moves on too, at once: the key was just pressed.
+      const settled = targets.map((r) => r.address);
+      const from = this.follow?.address;
+      if (settled.includes(from) && !this.blocked(from, { settle: true })) {
+        this.follow = null;
+        this.jump(from, this.cx, settled);
+      }
+    }
+    else if (c === "flow" && this.page) {
+      this.flow = !this.flow;
+      if (!this.flow) this.follow = null;
+      localStorage.setItem("flow", this.flow ? "on" : "off");
     }
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
@@ -345,6 +375,7 @@ export default class Feed extends View {
   }
 
   toggleMark(address) {
+    this.stopJump();
     if (!this.marks.delete(address)) this.marks.add(address);
   }
 
@@ -423,6 +454,7 @@ export default class Feed extends View {
 
   // Moves the choice by d rows from where it is now.
   step(d) {
+    this.stopJump();
     const n = this.shown.length;
     if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
   }
@@ -432,8 +464,95 @@ export default class Feed extends View {
     this.end();
   }
 
+  // Flow: the followed session turned working; if the user's message did that, the next one opens
+  // after a breath.
+  flowTick(cx) {
+    const follow = this.follow;
+    if (!this.flow || !follow || this.closed || this.pending) return;
+    const f = focused();
+    const live = agents().map((a) => ({ ...a, focused: holds(f, a.address) }));
+    const step = flowStep(follow, live, this.shown ?? [], { now: Date.now(), busy: Boolean(this.field || this.asking || this.noting) });
+    if (step?.stop) {
+      // Otherwise it stays the open session, for alt-d / alt-p.
+      if (step.stop === "switched" || step.stop === "gone") this.follow = null;
+      // Latched: working again later is another turn.
+      if (step.stop === "over") follow.over = true;
+    }
+    if (live.find((a) => a.address === follow.address)?.status === "working") follow.worked = true;
+    // The turn is watched while a proof is on its way too.
+    if (!step || step.stop || this.proving) return;
+    this.proving = true;
+    cx.spawn(async (cx) => {
+      try {
+        const sent = await this.within(cx, this.sentSince(follow.address, follow.at));
+        if (sent && this.follow === follow && !follow.over && !this.closed) this.advance(cx, follow.address);
+      } finally {
+        this.proving = false;
+      }
+    });
+  }
+
+  // Whether the user wrote to the session after `at`. Only a Claude Code transcript can tell.
+  async sentSince(address, at) {
+    const got = await getAgent(address);
+    const app = agents().find((a) => a.address === address)?.app ?? got?.status?.app;
+    if (!got || app !== "claude-code") return false;
+    const read = await this.transcript(got, machineOf(address), "");
+    const since = agents().find((a) => a.address === address)?.since;
+    return userSentSince(read?.tail, proofFrom(at, since));
+  }
+
+  advance(cx, from) {
+    this.follow = null;
+    this.stopJump();
+    const jump = (this.pending = {});
+    jump.timer = cx.timer.after(1500, (cx) => cx.spawn(async (cx) => {
+      const asked = Date.now();
+      const screen = await this.within(cx, hc(["read", from]));
+      // Cancelling the timer doesn't stop what is already past it.
+      if (this.pending !== jump || this.closed) return;
+      this.pending = null;
+      // Nothing is awaited between this look and the jump. userSentSince: proven before the breath.
+      const draft = screen && screen.code === 0 ? draftOf(screen.stdout, Date.now() - asked) : null;
+      if (!this.blocked(from, { userSentSince: true, draft })) this.jump(from, cx);
+    }));
+  }
+
+  stopJump() {
+    // A proof on its way must not lead to a jump either.
+    if (this.proving && this.follow) this.follow.over = true;
+    this.pending?.timer.cancel();
+    this.pending = null;
+  }
+
+  // flowBlock on what is true now.
+  blocked(from, more) {
+    return flowBlock({
+      flow: this.flow, asking: Boolean(this.asking), noting: Boolean(this.noting), typing: Boolean(this.field),
+      active: Boolean(appWindow()?.active), focused: focused(), from, status: agents().find((a) => a.address === from)?.status, ...more,
+    });
+  }
+
+  jump(from, cx, skip) {
+    const next = flowNext(this.shown ?? [], from, skip);
+    if (!next) return this.hop("all done", cx);
+    this.sel = next.address;
+    this.go(next);
+    this.hop(`→ next: ${next.name}`, cx);
+  }
+
+  // A line in the summary for 3 s.
+  hop(text, cx) {
+    this.hopText = text;
+    this.hopTimer?.cancel();
+    this.hopTimer = cx.timer.after(3000, (cx) => ((this.hopText = null), cx.notify()));
+    cx.notify();
+  }
+
   end() {
     this.closed = true;
+    this.stopJump();
+    this.hopTimer?.cancel();
     if (current === this) current = null;
     for (const t of this.tasks) t.cancel();
     this.flash?.cancel();
@@ -447,6 +566,9 @@ export default class Feed extends View {
 
   go(r) {
     if (!r) return;
+    this.stopJump();
+    // Followed for flow: what it waited on when opened, so its turn to working reads as a reply.
+    this.follow = this.flow ? { address: r.address, was: r.status, at: Date.now() } : null;
     // The page stays; the focus layout comes first so the agent is focused in it.
     if (this.page) run("layout.switch", { name: props()?.focusLayout || "focus" });
     else this.dismiss();
@@ -546,22 +668,31 @@ export default class Feed extends View {
     });
   }
 
+  // { key, tail } of a Claude Code session's transcript, read on its machine; the tail is empty when the
+  // key (path, size, time) is still `last`. Null when there is none.
+  async transcript(got, machine, last) {
+    const pid = got.foreground?.pid;
+    const cwd = got.foreground?.cwd ?? got.cwd ?? "";
+    if (!pid || !cwd) return null;
+    const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, last], { on: machine, timeout: 15000 }).catch(() => null);
+    const [key, ...rest] = (r?.stdout ?? "").split("\n");
+    return r?.code === 0 && key ? { key, tail: rest.join("\n") } : null;
+  }
+
   // What's known of one agent; true when it changed.
   async load(a, where) {
-    const got = await hc(["get", a.address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
+    const got = await getAgent(a.address);
     if (!got) return false;
     const machine = machineOf(a.address);
     const cwd = got.foreground?.cwd ?? got.cwd ?? "";
     const prev = this.said.get(a.address) ?? {};
     let text = "", key = null, clipped = false, from = "transcript";
-    const pid = got.foreground?.pid;
-    if (pid && cwd && (a.app ?? got.status?.app) === "claude-code") {
-      const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, prev.key ?? ""], { on: machine, timeout: 15000 }).catch(() => null);
-      const [first, ...rest] = (r?.stdout ?? "").split("\n");
-      if (r?.code === 0 && first) {
-        key = first;
-        if (first === prev.key && prev.from === "transcript") [text, clipped] = [prev.text ?? "", true];
-        else text = lastAssistantText(rest.join("\n"));
+    if ((a.app ?? got.status?.app) === "claude-code") {
+      const read = await this.transcript(got, machine, prev.key ?? "");
+      if (read) {
+        key = read.key;
+        if (key === prev.key && prev.from === "transcript") [text, clipped] = [prev.text ?? "", true];
+        else text = lastAssistantText(read.tail);
       }
     }
     // The screen's end is read for two things: the context bar (again only when the agent has moved
@@ -753,11 +884,14 @@ export default class Feed extends View {
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
+  // A rated one is outlined in its priority's colour, with a thicker edge on the left.
   row(o, r, sel, now) {
     const on = r === sel;
     const marked = this.marks.has(r.address);
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     const surface = on ? o.selected : o.card;
+    const look = r.prio == null ? null : prioLook(prioColor(o.t, r.prio), o.selected, o.fg);
+    const border = cardBorder({ on, marked, edge: look?.edge, accent: o.t.accent, half: tint(o.t.accent, 0.45), surface });
     const parts = this.parts(r, on);
     const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
@@ -765,14 +899,15 @@ export default class Feed extends View {
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
+      .relative()
       .gap(5)
-      .px(12)
-      .py(10)
+      // Border and padding add up to the same either way, so choosing a card doesn't move what is in it.
+      .px(13 - border.width)
+      .py(11 - border.width)
       .rounded(8)
       .bg(surface)
-      // Always a border, so choosing a card doesn't move what is in it.
-      .border(1)
-      .border_color(on ? o.t.accent : marked ? tint(o.t.accent, 0.45) : surface)
+      .border(border.width)
+      .border_color(border.color)
       .when(!on, (el) => el.hover((el) => el.bg(o.hover)))
       .cursor_pointer()
       .on_click((e, cx) => {
@@ -789,13 +924,15 @@ export default class Feed extends View {
         // Marking on the page gives it the keyboard, so the arrows and its keys work.
         if (this.page) this.input.focus();
       })
+      // Stays in the priority's colour under the selection's border too.
+      .when(look != null, (el) => el.child(div().absolute().left(0).top(6).bottom(6).border_l(3).border_color(look.edge)))
       .child(
         h_flex().gap(9).items_center().text_size(14.5)
           .child(div().flex_none().w(8).h(8).rounded_full().bg(dot))
           // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
           .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
-          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : o.fg).child(r.name))
+          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           .child(div().flex_1())
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
@@ -907,9 +1044,9 @@ export default class Feed extends View {
     const marked = this.marks.size && `${this.marks.size} marked${hidden ? ` (${hidden} not shown)` : ""}`;
     const summary = this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()

@@ -18,11 +18,18 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.
 - One card per agent, so it shows where one ends and the next starts: an opaque
-  surface a step from the panel towards the text colour (4.5%, hover 7%), 1 px
-  border in its own colour, radius 8, padding 10x12, 7 px between cards. The
-  chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
-  and a half-strength accent border. No coloured fills. Steps are worked out
-  from `popover` and `foreground`: a theme's hover may be see-through.
+  surface a step from the panel towards the text colour (4.5%, hover 7%), radius
+  8, 7 px between cards. The chosen card is brighter (9.5%) with a 2 px accent
+  border; a marked one has a `✓` and a 2 px half-strength accent border. No
+  coloured fills. Steps are worked out from `popover` and `foreground`: a
+  theme's hover may be see-through.
+- The whole card shows its priority, by line and text only: a 1 px outline in the
+  P pill's hue, a 3 px edge on the left and a name tinted towards it
+  (`prioLook`: outline at 3:1, name at 4.5:1). Unrated: the outline is the
+  surface's colour, no edge, plain name. Thick borders belong to the selection
+  and to marks (`cardBorder`), which win over the outline; the edge and the name
+  keep the priority under them. Border plus padding is 11x13 either way, so
+  nothing moves and `rowHeight` stays right.
 - Under line 1, where the agent's screen says it (`contextOf`: `ctx A / B tok`
   or `339.6K (79%)` in the last 10 lines), a 2 px bar of the context used, amber
   (ansi3) from 80%. The screen is read again only when the agent has moved on.
@@ -189,6 +196,43 @@ Popup behaviour is unchanged.
   list is prefilled with the file; Enter writes the file (text passed as an
   argument to `sh`, never inside the script) and then re-ranks. Without it, no
   field.
+
+## Flow (page)
+
+After you answer a session in the main window, Feed opens the next one by itself, so a pass
+through the sessions needs no clicks. `alt-f` toggles it (summary shows `flow`), off by default,
+remembered in localStorage like density.
+
+- Feed follows only a session it opened (click or Enter) while flow is on, with the status it had.
+  A jump moves the keyboard, so keys meant for one session could land in another: when in doubt, Feed
+  stays.
+- A reply = that session turns `working` within 10 minutes while it still has the keyboard, and its
+  Claude Code transcript (read every second meanwhile) has a message a person typed after it was
+  opened: `type: "user"`, `origin.kind: "human"`, text, not meta, not from another agent (`<hc `).
+  So an agent waking by itself (background task, /loop, hook) moves nothing. Other agents (OpenCode,
+  pi, Codex) have no such transcript: flow never leaves them after a reply.
+- Answering a permission prompt or a question of Claude's is a tool result, not a message: no jump.
+- Then, after 1.5 s, it looks again and only then opens the first row of its list (current order
+  and filters) that is not `working` and not the one just answered, showing `→ next: <name>` in the
+  summary for 3 s; with nothing left it shows `all done`.
+- It doesn't move when the keyboard is in another terminal or in one of Feed's fields, the window
+  isn't active, a close waits for its answer or a note is being written, the session stopped working,
+  or its input box holds unsent text (`hc read`, the `❯` box; no box found counts as unsent text, and
+  so does a greyed suggestion in it, and so does a screen read slower than 300 ms). Any Feed key,
+  filter change or opened tile cancels a waiting jump, or one whose transcript is still being read.
+- One turn is watched: once the followed session was seen working and stops, or its jump is called
+  off, nothing later counts (a permission prompt ends the turn too). The message must also be no
+  older than 10 s before the working spell on now (`proofFrom`), for turns too short to be seen.
+- `alt-d` / `alt-p` on the followed session move on at once, past every row they settled.
+- Once a reply has started the 1.5 s wait, the session is no longer followed: if the jump is then
+  held back or cancelled, a second message or `alt-d` / `alt-p` won't move on until it is opened from
+  Feed again.
+- `focused()` can't see a mod's field: it keeps naming the terminal underneath. Feed knows its own
+  fields, not other mods': a jump can still take the keyboard from another panel's text box.
+- No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
+  Click the previous tile instead.
+- `flowStep`, `flowBlock`, `flowNext`, `userSentSince`, `inputDraft` and `holds` in model.js are the
+  pure parts, with tests.
 
 ## How the transcript is found
 
