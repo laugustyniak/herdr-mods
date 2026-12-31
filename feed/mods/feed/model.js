@@ -193,10 +193,11 @@ export function hasToken(filter, token) {
   return String(filter ?? "").toLowerCase().split(/\s+/).includes(token);
 }
 
-// The filter text with a chip's token switched. The priorities share one p:, there is one age:.
+// The filter text with a chip's token switched. The priorities share one p:, there is one age:, and the
+// "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
   const on = hasToken(filter, token);
-  const kind = token.startsWith("p:") ? "p:" : token.startsWith("age:") ? "age:" : null;
+  const kind = ["p:", "age:", "s:"].find((k) => token.startsWith(k));
   const words = String(filter ?? "").split(/\s+/).filter(Boolean)
     .filter((w) => (kind ? !w.toLowerCase().startsWith(kind) : w.toLowerCase() !== token));
   if (kind === "p:") {

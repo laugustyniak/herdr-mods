@@ -12,7 +12,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
 - A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
   −work, >1d. Under them a one-line summary: "N of M", how many need you, the
-  active filters, the sort and the grouping.
+  sort, the grouping and the active filters.
 - One row per agent: a colored dot and status word (needs you, working, done,
   idle), the short name (`short` label, else tab name), the time since its last
   reply ("4m ago") and a colored P1-P4 pill. Below: repo, branch (mono) and
@@ -31,7 +31,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
 - A chip adds or removes its token in the box, so the box is the only filter
-  state; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+  state. "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
 - `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
   oldest reply (unknown last), status (needs you, done, idle, working); ties
   newest first. The page starts with, and also cycles through, triage.
@@ -61,7 +61,7 @@ Popup behaviour is unchanged.
   `focus`) first, then `agent.focus {terminal}`. Esc leaves a note or the focus
   field, nothing more.
 - Starts flat, sorted "triage": needs you, then P1..P4 (unrated last), then
-  newest reply (`triage()` in `model.js`). In every sort, rows with label `triage.done` = today or
+  newest reply (`order(rows, "triage")` in `model.js`). In every sort, rows with label `triage.done` = today or
   `triage.snooze` after today (local day, `YYYY-MM-DD`) are hidden. Rows show
   the `triage.note` label and the `prio.reason`.
 - The page is a permanent block beside the terminals, so it never takes the

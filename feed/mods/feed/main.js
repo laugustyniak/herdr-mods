@@ -518,7 +518,7 @@ export default class Feed extends View {
     ].filter(Boolean).join(" ");
     const summary = this.noting
       ? `note for ${sel?.name ?? "?"} · ⏎ save · esc cancel`
-      : [`${this.shown.length} of ${all.length}`, need && `${need} need you`, active, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`].filter(Boolean).join(" · ");
+      : [`${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
       ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-s here   alt-w −working   alt-1…4 priority   alt-0 auto   esc close";

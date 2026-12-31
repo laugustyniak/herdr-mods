@@ -170,6 +170,7 @@ test("toggleToken adds and removes a chip's token, priorities share one p:", () 
   assert.equal(toggleToken("p:2", "p:2"), "");
   assert.equal(toggleToken("age:>3d", "age:>1d"), "age:>1d");
   assert.equal(toggleToken("s:.", "s:."), "");
+  assert.equal(toggleToken("s:tax x", "s:."), "x s:.");
   assert.ok(hasToken("p:1,2 x", "p:2") && hasToken("-working", "-working") && hasToken("s:.", "s:."));
   assert.ok(!hasToken("p:1", "p:2") && !hasToken("age:>3d", "age:>1d"));
 });
