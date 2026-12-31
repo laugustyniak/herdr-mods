@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -645,4 +645,38 @@ test("status and tier chips add up like the priorities", () => {
   const rows = [{ status: "idle", tier: 1 }, { status: "done", tier: 2 }];
   assert.deepEqual(chipCounts(rows, "st:idle", ["st:idle", "st:done"], { now: NOW }), [1, 1]);
   assert.deepEqual(chipCounts(rows, "t:1", ["t:1", "t:2"], { now: NOW }), [1, 1]);
+});
+
+test("negate: each chip token and its opposite", () => {
+  for (const [a, b] of [["p:1", "-p:1"], ["t:2", "-t:2"], ["s:.", "-s:."], ["st:done", "-done"], ["st:working", "-working"]]) {
+    assert.equal(negate(a), b);
+    assert.equal(negate(b), a);
+  }
+  assert.equal(negate("p:-"), "-p:-");
+  assert.equal(negate("age:>1d"), null);
+});
+
+test("negated tokens filter rows out, apart from p:- which is the unrated", () => {
+  const q = parseQuery("-p:1,2 -t:1 -s:tax -p: x");
+  assert.deepEqual([q.noPrio, q.noTier, q.noSpaces, q.prio, q.text], [["1", "2"], ["1"], ["tax"], [], "x"]);
+  const ids = (f, here) => select(some, f, { here, now: NOW }).map((r) => r.address);
+  assert.deepEqual(ids("-p:1"), ["b", "c"]);
+  assert.deepEqual(ids("-p:-"), ["a", "c"]);
+  assert.deepEqual(ids("-s:.", "s2"), ["a"]);
+  assert.deepEqual(ids("-s:."), ["a", "b", "c"]);
+});
+
+test("toggleToken: a token and its negation replace each other", () => {
+  assert.equal(toggleToken("p:1,2", "-p:1"), "p:2 -p:1");
+  assert.equal(toggleToken("p:2 -p:1", "p:1"), "p:1,2");
+  assert.equal(toggleToken("-p:1", "-p:2"), "-p:1,2");
+  assert.equal(toggleToken("-done x", "st:done"), "x st:done");
+  assert.equal(toggleToken("st:done x", "-done"), "x -done");
+  assert.equal(toggleToken("-working", "st:working"), "st:working");
+  assert.equal(toggleToken("s:.", "-s:."), "-s:.");
+  assert.ok(hasToken("-p:1,2", "-p:2") && !hasToken("-p:1", "p:1"));
+});
+
+test("chipCounts counts a negated chip as what it leaves", () => {
+  assert.deepEqual(chipCounts(some, "-p:1", ["p:1", "-p:1", "-p:2"], { now: NOW }), [1, 2, 1]);
 });

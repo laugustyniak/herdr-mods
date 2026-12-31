@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipHue, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipHue, negate, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -664,17 +664,21 @@ export default class Feed extends View {
       here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
     const chip = ([token, label]) => {
       const i = CHIPS.findIndex(([t]) => t === token);
-      const on = hasToken(this.filter, token);
+      const other = negate(token);
+      // Alt-click or right-click turns the chip into its opposite, "¬", and back.
+      const not = other !== null && hasToken(this.filter, other);
+      const on = not || hasToken(this.filter, token);
       const empty = !on && !counts[i];
       const hue = chipHue(token, hues);
       return h_flex().id(`fd-chip-${token}`).flex_none().px(6).py(2).gap(4).items_center().rounded(5).text_size(11)
         .border(1).border_color(on ? hue : o.line).text_color(on ? hue : o.muted)
         .when(!on, (el) => el.child(div().flex_none().w(5).h(5).rounded_full().bg(hue)))
-        .child(label)
+        .child(not ? `¬ ${label}` : label)
         .child(div().opacity(0.65).child(String(counts[i])))
         .when(empty, (el) => el.opacity(0.4))
         .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
-          .on_click(() => (this.chip(token), this.input.focus())));
+          .on_click((e) => (this.chip(other && e?.modifiers?.alt ? other : not ? other : token), this.input.focus()))
+          .on_mouse_down("right", () => other && (this.chip(other), this.input.focus())));
     };
     const chips = CHIP_GROUPS.flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
@@ -758,7 +762,9 @@ export default class Feed extends View {
     const here = focused()?.space;
     for (const a of this.marks) if (!all.some((r) => r.address === a)) this.marks.delete(a);
     const found = select(all, this.filter, { here, now });
-    const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter, CHIPS.map(([token]) => token), { here, now });
+    // A negated chip counts what it leaves.
+    const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter,
+      CHIPS.map(([token]) => (negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
     this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()) });
     // Folded rows are not shown: no key moves to, marks or closes them.
@@ -798,6 +804,9 @@ export default class Feed extends View {
       q.tier.length && `t:${q.tier.join(",")}`,
       q.status.length && `st:${q.status.join(",")}`,
       ...q.not.map((x) => `-${x}`),
+      q.noSpaces.length && `-s:${q.noSpaces.join(",")}`,
+      q.noPrio.length && `-p:${q.noPrio.join(",")}`,
+      q.noTier.length && `-t:${q.noTier.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");

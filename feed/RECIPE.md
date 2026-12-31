@@ -70,6 +70,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
+- Alt-click or right-click on a chip negates it (`-p:1`, `-t:1`, `-s:.`,
+  `-done`; `p:-` stays "unrated", `-p:-` is "rated"); the chip reads "¬ P1".
+  A token and its negation replace each other. An age has none.
 - A chip adds or removes its token in the box, so the box is the only filter
   state. Each chip shows how many rows it would match with the other filters
   as they are (its token in place of its kind's). "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.

@@ -519,15 +519,17 @@ const STATUSES = Object.keys(RANK);
 // The filter box's text -> the tokens (s: p: t: st: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0 };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [] };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, key, value] = /^(s|p|t|st|age):(.*)$/.exec(w) ?? [];
+    const [, no, key, value] = /^(-?)(s|p|t|st|age):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
-    if (key === "s") q.spaces.push(...values);
-    else if (key === "p") q.prio.push(...values.filter((v) => /^[1-4-]$/.test(v)));
-    else if (key === "t") q.tier.push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
+    if (key === "s") (no ? q.noSpaces : q.spaces).push(...values);
+    else if (key === "p") (no ? q.noPrio : q.prio).push(...values.filter((v) => /^[1-4-]$/.test(v)));
+    else if (key === "t") (no ? q.noTier : q.tier).push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
+    // A status is negated as -done; -st: and -age: mean nothing.
+    else if (no) continue;
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
@@ -545,23 +547,36 @@ export function parseQuery(filter) {
 // A row with no known reply time is never "older than".
 export function select(rows, filter, { here = null, now = 0 } = {}) {
   const q = parseQuery(filter);
+  // With the current space unknown, "." limits nothing: not itself, not its negation.
   const inSpace = (r, s) => (s === "." ? !here || r.spaceId === here : String(r.space ?? "").toLowerCase().startsWith(s));
+  const out = (r, s) => !(s === "." && !here) && inSpace(r, s);
   return rows.filter((r) =>
     (!q.spaces.length || q.spaces.some((s) => inSpace(r, s))) &&
     (!q.prio.length || q.prio.includes(String(r.prio ?? "-"))) &&
     (!q.tier.length || q.tier.includes(String(r.tier ?? "-"))) &&
     (!q.status.length || q.status.includes(r.status)) &&
     !q.not.includes(r.status) &&
+    !q.noSpaces.some((s) => out(r, s)) &&
+    !q.noPrio.includes(String(r.prio ?? "-")) &&
+    !q.noTier.includes(String(r.tier ?? "-")) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
     matches(r, q.text));
 }
 
 // The kind of a chip's token that only one value of counts at a time, if any.
 // Kinds whose values add up share one word (p:1,2); age and space take one chip at a time.
-const UNION = { "p:": "prio", "t:": "tier", "st:": "status" };
+const UNION = { "p:": "prio", "t:": "tier", "st:": "status", "-p:": "noPrio", "-t:": "noTier" };
 const unionOf = (token) => Object.keys(UNION).find((k) => token.startsWith(k));
 const kindOf = (token) => unionOf(token) ?? ["age:", "s:"].find((k) => token.startsWith(k));
 const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
+
+// The token that filters the opposite, or null (an age has none). A status is negated as -done.
+export function negate(token) {
+  if (token.startsWith("age:")) return null;
+  if (token.startsWith("st:")) return `-${token.slice(3)}`;
+  if (STATUSES.includes(token.slice(1)) && token[0] === "-") return `st:${token.slice(1)}`;
+  return token[0] === "-" ? token.slice(1) : `-${token}`;
+}
 
 // How many rows each chip would show: its token in place of its kind's, the other filters as they are.
 export function chipCounts(rows, filter, tokens, opts) {
@@ -569,8 +584,14 @@ export function chipCounts(rows, filter, tokens, opts) {
   // The free text is matched once, not once per chip.
   const hits = rows.filter((r) => matches(r, text));
   const free = new Set(text.split(" "));
-  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w));
-  return tokens.map((token) => select(hits, [...words.filter((w) => !ofKind(w, token)), token].join(" "), opts).length);
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w)).join(" ");
+  return tokens.map((token) => {
+    // Negations of other values stay; only this token's opposite goes.
+    const other = negate(token);
+    const kept = (other && hasToken(words, other) ? toggleToken(words, other) : words).split(" ")
+      .filter((w) => w && (token[0] === "-" || !ofKind(w, token)));
+    return select(hits, [...kept, token].join(" "), opts).length;
+  });
 }
 
 // The colour of what a chip filters, as the cards show it; muted (`old`) where they show none.
@@ -594,6 +615,11 @@ export function hasToken(filter, token) {
 // The filter text with a chip's token switched. Priorities, tiers and statuses share one p:, t: and
 // st:, there is one age:, and the "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
+  const other = negate(token);
+  return flip(other && hasToken(filter, other) ? flip(filter, other) : filter, token);
+}
+
+function flip(filter, token) {
   const on = hasToken(filter, token);
   const kind = kindOf(token);
   const words = String(filter ?? "").split(/\s+/).filter(Boolean).filter((w) => !ofKind(w, token));
