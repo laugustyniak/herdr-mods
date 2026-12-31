@@ -128,12 +128,26 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-// The colour, moved towards `toward` only as far as it takes to read at 4.5:1 on bg.
-export function readable(color, bg, toward) {
+// The colour, moved towards `toward` only as far as it takes to read at `min`:1 on bg.
+export function readable(color, bg, toward, min = 4.5) {
   if (![color, bg, toward].every(rgb)) return color;
   let out = color;
-  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < 4.5; t += 0.05) out = mix(color, toward, t);
+  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < min; t += 0.05) out = mix(color, toward, t);
   return out;
+}
+
+// A rated card's colours from its P pill's: the outline at 3:1 (a line, not text), the name text
+// tinted towards it and still readable.
+export function prioLook(color, surface, fg) {
+  return { edge: readable(color, surface, fg, 3), name: readable(mix(fg, color, 0.35), surface, fg) };
+}
+
+// A card's border. Thick is the selection or a mark, thin the priority (edge; none when unrated):
+// the accent is the hue of a P pill in some themes, so the width has to tell them apart.
+export function cardBorder({ on, marked, edge, accent, half, surface }) {
+  if (on) return { width: 2, color: accent };
+  if (marked) return { width: 2, color: half };
+  return { width: 1, color: edge ?? surface };
 }
 
 // [under an hour, under a day, older or unknown]: the time of a reply fades with its age.

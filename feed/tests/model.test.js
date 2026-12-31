@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -959,4 +959,27 @@ test("inputDraft: whether Claude Code's input box holds unsent text", async () =
   assert.equal(inputDraft("Do you want to proceed?\n❯ 1. Yes\n  2. No"), null);
   assert.equal(inputDraft("────\n❯ typed"), null);
   assert.equal(inputDraft(""), null);
+});
+
+test("prioLook: on ink and gruvbox the edge reads at 3:1 and the name at 4.5:1", () => {
+  // P1..P3 are ansi1, ansi3, ansi4 (prio.js), P4 the dim grey.
+  const pills = { ink: ["#e58c9a", "#d9be82", "#91b6ee"], gruvbox: ["#cc241d", "#d79921", "#458588"] };
+  for (const [theme, { popover, fg, dim }] of Object.entries(THEMES)) {
+    // The chosen card, the lightest of the three surfaces: what reads there reads on all.
+    const card = mix(popover, fg, 0.095);
+    for (const color of [...pills[theme], dim]) {
+      const { edge, name } = prioLook(color, card, fg);
+      assert.ok(contrast(edge, card) >= 3, `${theme} edge ${color}: ${edge}`);
+      assert.ok(contrast(name, card) >= 4.5, `${theme} name ${color}: ${name}`);
+      assert.notEqual(name, fg);
+    }
+  }
+});
+
+test("cardBorder: selection and marks are thicker than a priority, unrated stays neutral", () => {
+  const c = { edge: "#111111", accent: "#222222", half: "#333333", surface: "#444444" };
+  assert.deepEqual(cardBorder({ ...c, on: true, marked: true }), { width: 2, color: c.accent });
+  assert.deepEqual(cardBorder({ ...c, on: false, marked: true }), { width: 2, color: c.half });
+  assert.deepEqual(cardBorder({ ...c, on: false, marked: false }), { width: 1, color: c.edge });
+  assert.deepEqual(cardBorder({ ...c, edge: undefined, on: false, marked: false }), { width: 1, color: c.surface });
 });

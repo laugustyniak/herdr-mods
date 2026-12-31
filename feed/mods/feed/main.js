@@ -26,7 +26,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, inputDraft } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, inputDraft, prioLook, cardBorder } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -877,11 +877,14 @@ export default class Feed extends View {
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
+  // A rated one is outlined in its priority's colour, with a thicker edge on the left.
   row(o, r, sel, now) {
     const on = r === sel;
     const marked = this.marks.has(r.address);
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     const surface = on ? o.selected : o.card;
+    const look = r.prio == null ? null : prioLook(prioColor(o.t, r.prio), o.selected, o.fg);
+    const border = cardBorder({ on, marked, edge: look?.edge, accent: o.t.accent, half: tint(o.t.accent, 0.45), surface });
     const parts = this.parts(r, on);
     const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
@@ -889,14 +892,15 @@ export default class Feed extends View {
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
+      .relative()
       .gap(5)
-      .px(12)
-      .py(10)
+      // Border and padding add up to the same either way, so choosing a card doesn't move what is in it.
+      .px(13 - border.width)
+      .py(11 - border.width)
       .rounded(8)
       .bg(surface)
-      // Always a border, so choosing a card doesn't move what is in it.
-      .border(1)
-      .border_color(on ? o.t.accent : marked ? tint(o.t.accent, 0.45) : surface)
+      .border(border.width)
+      .border_color(border.color)
       .when(!on, (el) => el.hover((el) => el.bg(o.hover)))
       .cursor_pointer()
       .on_click((e, cx) => {
@@ -913,13 +917,15 @@ export default class Feed extends View {
         // Marking on the page gives it the keyboard, so the arrows and its keys work.
         if (this.page) this.input.focus();
       })
+      // Stays in the priority's colour under the selection's border too.
+      .when(look != null, (el) => el.child(div().absolute().left(0).top(6).bottom(6).border_l(3).border_color(look.edge)))
       .child(
         h_flex().gap(9).items_center().text_size(14.5)
           .child(div().flex_none().w(8).h(8).rounded_full().bg(dot))
           // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
           .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
-          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : o.fg).child(r.name))
+          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           .child(div().flex_1())
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))

@@ -18,11 +18,18 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.
 - One card per agent, so it shows where one ends and the next starts: an opaque
-  surface a step from the panel towards the text colour (4.5%, hover 7%), 1 px
-  border in its own colour, radius 8, padding 10x12, 7 px between cards. The
-  chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
-  and a half-strength accent border. No coloured fills. Steps are worked out
-  from `popover` and `foreground`: a theme's hover may be see-through.
+  surface a step from the panel towards the text colour (4.5%, hover 7%), radius
+  8, 7 px between cards. The chosen card is brighter (9.5%) with a 2 px accent
+  border; a marked one has a `✓` and a 2 px half-strength accent border. No
+  coloured fills. Steps are worked out from `popover` and `foreground`: a
+  theme's hover may be see-through.
+- The whole card shows its priority, by line and text only: a 1 px outline in the
+  P pill's hue, a 3 px edge on the left and a name tinted towards it
+  (`prioLook`: outline at 3:1, name at 4.5:1). Unrated: the outline is the
+  surface's colour, no edge, plain name. Thick borders belong to the selection
+  and to marks (`cardBorder`), which win over the outline; the edge and the name
+  keep the priority under them. Border plus padding is 11x13 either way, so
+  nothing moves and `rowHeight` stays right.
 - Under line 1, where the agent's screen says it (`contextOf`: `ctx A / B tok`
   or `339.6K (79%)` in the last 10 lines), a 2 px bar of the context used, amber
   (ansi3) from 80%. The screen is read again only when the agent has moved on.
