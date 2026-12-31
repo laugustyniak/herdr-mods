@@ -88,24 +88,27 @@ export default class Feed extends View {
     });
     this.input.on("submit", () => (this.noting ? this.saveNote() : this.go(this.chosen())));
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
-    // (A page that was switched away from has closed: it must not pull the keyboard off the terminal.)
+    // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
+    // only a click on it does.
     this.keep = this.input;
-    this.input.on("focus", () => ((this.closing = false), (this.keep = this.input)));
+    const own = (input) => () => ((this.closing = false), (this.keep = input), (current = this));
+    this.input.on("focus", own(this.input));
     const back = (_e, cx) => {
       cx.timer.after(40, () => {
-        if (!this.closing && !(this.page && this.closed)) this.keep.focus();
+        if (!this.closing) this.keep.focus();
       });
     };
-    this.input.on("blur", back);
-    this.input.focus();
-    cx.timer.after(600, () => this.keep.focus());
+    if (!this.page) {
+      this.input.on("blur", back);
+      this.input.focus();
+      cx.timer.after(600, () => this.keep.focus());
+    }
 
     // The focus prompt of the moment: a file, shown prefilled.
     this.focusFile = this.page ? p.focusFile || null : null;
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
-      this.fin.on("focus", () => (this.keep = this.fin));
-      this.fin.on("blur", back);
+      this.fin.on("focus", own(this.fin));
       this.fin.on("submit", () => this.saveFocus());
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
@@ -189,12 +192,13 @@ export default class Feed extends View {
 
   // The text goes in as an argument, never into the script.
   async saveFocus() {
+    // Now, while the keyboard is still here: after the write it could be in a terminal.
+    this.input.focus();
     const r = await exec("sh", ["-c", WRITE_FOCUS, "sh", this.focusFile, this.fin.value().trim()]).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) return notify({ title: "Focus not saved", body: r.stderr.trim().slice(-300), level: "error" });
     // Until the re-rank is back, rows that mention a focus word rank first as P1?.
     this.guess = focusWords(this.fin.value());
     this.cx.notify();
-    this.input.focus();
     this.rerank();
   }
 
@@ -410,6 +414,8 @@ export default class Feed extends View {
       .on_click((_e, cx) => {
         if (on) return this.go(r);
         this.sel = r.address;
+        // A click on the page gives it the keyboard, so the arrows and its keys work.
+        if (this.page) this.input.focus();
         cx.notify();
       })
       .child(
@@ -508,13 +514,15 @@ export default class Feed extends View {
         cx.notify();
       })
       .child(
-        h_flex().h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+        h_flex().id("fd-filter").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+          .on_click(() => this.input.focus())
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg))
           .child(div().flex_none().text_size(12).text_color(o.dim).child(summary)),
       )
       .when(Boolean(this.fin), (el) =>
         el.child(
-          h_flex().h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+          h_flex().id("fd-focus").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+            .on_click(() => this.fin.focus())
             .child(div().flex_none().text_size(12).text_color(o.dim).child("Focus"))
             .child(Input.new(this.fin).flex_1().h_full().text_size(13).text_color(o.fg)),
         ),
