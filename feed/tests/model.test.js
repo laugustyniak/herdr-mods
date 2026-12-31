@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -627,4 +627,12 @@ test("noteStatus marks a change of status, not the first sight of a session", ()
   assert.ok(justChanged(seen, "a", 5000 + HIGHLIGHT_MS - 1));
   assert.ok(!justChanged(seen, "a", 5000 + HIGHLIGHT_MS));
   assert.ok(!justChanged(seen, "b", 0));
+});
+
+test("chipHue: each chip the colour of what it filters", () => {
+  const hues = { prio: ["p1", "p2", "p3", "p4"], status: { blocked: "b", working: "w", done: "d", idle: "i" }, here: "h", tier: "t", recent: "r", old: "o" };
+  const of = (token) => chipHue(token, hues);
+  assert.deepEqual(["p:1", "p:4", "p:-"].map(of), ["p1", "p4", "o"]);
+  assert.deepEqual(["st:blocked", "st:done", "st:idle", "-working"].map(of), ["b", "d", "i", "w"]);
+  assert.deepEqual(["s:.", "t:2", "age:>1h", "age:>1d", "tp:x"].map(of), ["h", "t", "r", "o", "o"]);
 });

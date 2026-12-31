@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipHue, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -650,6 +650,27 @@ export default class Feed extends View {
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
+  // Filter chips, each in the colour of what it filters; text and border only, never filled. On: the
+  // hue on text and border. Off: muted with a dot of the hue. One that would show nothing is dimmed.
+  chipRow(o, counts) {
+    const hues = { prio: [1, 2, 3, 4].map((p) => readable(prioColor(o.t, p), o.selected, o.fg)), status: o.tones,
+      here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
+    const chips = CHIPS.map(([token, label], i) => {
+      const on = hasToken(this.filter, token);
+      const empty = !on && !counts[i];
+      const hue = chipHue(token, hues);
+      return h_flex().id(`fd-chip-${token}`).flex_none().px(6).py(2).gap(4).items_center().rounded(5).text_size(11)
+        .border(1).border_color(on ? hue : o.line).text_color(on ? hue : o.muted)
+        .when(!on, (el) => el.child(div().flex_none().w(5).h(5).rounded_full().bg(hue)))
+        .child(label)
+        .child(div().opacity(0.65).child(String(counts[i])))
+        .when(empty, (el) => el.opacity(0.4))
+        .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
+          .on_click(() => (this.chip(token), this.input.focus())));
+    });
+    return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
+  }
+
   row(o, r, sel, now) {
     const on = r === sel;
     const marked = this.marks.has(r.address);
@@ -810,17 +831,7 @@ export default class Feed extends View {
           .on_click(() => (this.cancelAsk(), this.input.focus()))
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
-      .child(
-        h_flex().flex_none().flex_wrap().gap(4).mt(-8).children(CHIPS.map(([token, label], i) => {
-          const on = hasToken(this.filter, token);
-          return div().id(`fd-chip-${label}`).flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
-            .border(1).border_color(on ? t.accent : o.line).text_color(on ? o.fg : o.dim)
-            .when(on, (el) => el.bg(o.raised))
-            .hover((el) => el.bg(o.raised))
-            .on_click(() => (this.chip(token), this.input.focus()))
-            .child(`${label} ${counts[i]}`);
-        })),
-      )
+      .child(this.chipRow(o, counts))
       .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
       .when(Boolean(this.fin), (el) =>
         el.child(

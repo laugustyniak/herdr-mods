@@ -570,6 +570,17 @@ export function chipCounts(rows, filter, tokens, opts) {
   return tokens.map((token) => select(hits, [...words.filter((w) => !ofKind(w, token)), token].join(" "), opts).length);
 }
 
+// The colour of what a chip filters, as the cards show it; muted (`old`) where they show none.
+export function chipHue(token, { prio, status, here, tier, recent, old }) {
+  const [, key, value] = /^(\w+):(.*)$/.exec(token) ?? [];
+  if (key === "p") return prio[value - 1] ?? old;
+  if (key === "st") return status[value] ?? old;
+  if (key === "s") return here;
+  if (key === "t") return tier;
+  if (key === "age") return value === ">1h" ? recent : old;
+  return status[token.slice(1)] ?? old;
+}
+
 // Whether a chip's token is in the filter text.
 export function hasToken(filter, token) {
   if (token.startsWith("p:")) return parseQuery(filter).prio.includes(token.slice(2));

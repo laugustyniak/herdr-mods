@@ -11,7 +11,9 @@ it different, build it again from here.
 A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
 - A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
-  −work, >1d. Under them a one-line summary: "N of M", how many need you, the
+  −work, >1d. Each is coloured as what it filters is on the cards (`chipHue`),
+  text and 1 px border only: on, the hue on both; off, muted with a dot of the
+  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.
 - One card per agent, so it shows where one ends and the next starts: an opaque
   surface a step from the panel towards the text colour (4.5%, hover 7%), 1 px
