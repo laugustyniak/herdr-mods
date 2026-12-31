@@ -34,7 +34,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
 - A chip adds or removes its token in the box, so the box is the only filter
-  state. "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+  state. Each chip shows how many rows it would match with the other filters
+  as they are (its token in place of its kind's). "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
 - `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
   oldest reply (unknown last), status (needs you, done, idle, working); ties
   newest first. The page starts with, and also cycles through, triage.

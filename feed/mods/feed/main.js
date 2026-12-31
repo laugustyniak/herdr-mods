@@ -18,7 +18,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -482,7 +482,9 @@ export default class Feed extends View {
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
-    const found = select(all, this.filter, { here: focused()?.space, now });
+    const here = focused()?.space;
+    const found = select(all, this.filter, { here, now });
+    const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter, CHIPS.map(([token]) => token), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
     const gs = groups(sorted, this.group);
     this.shown = gs.flatMap((g) => g.rows);
@@ -565,14 +567,14 @@ export default class Feed extends View {
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
       .child(
-        h_flex().flex_none().flex_wrap().gap(4).mt(-8).children(CHIPS.map(([token, label]) => {
+        h_flex().flex_none().flex_wrap().gap(4).mt(-8).children(CHIPS.map(([token, label], i) => {
           const on = hasToken(this.filter, token);
           return div().id(`fd-chip-${label}`).flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
             .border(1).border_color(on ? t.accent : o.line).text_color(on ? o.fg : o.dim)
             .when(on, (el) => el.bg(o.raised))
             .hover((el) => el.bg(o.raised))
             .on_click(() => (this.chip(token), this.input.focus()))
-            .child(label);
+            .child(`${label} ${counts[i]}`);
         })),
       )
       .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))

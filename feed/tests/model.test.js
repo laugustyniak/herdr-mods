@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -216,4 +216,12 @@ test("tier: label forms, t: token, t:- for none, half typed ignored", () => {
   assert.equal(got("t:-"), "c");
   assert.equal(got("t:"), "abcd");
   assert.deepEqual(parseQuery("t:1 x").text, "x");
+});
+
+test("chipCounts: each chip alone in its kind, under the other filters", () => {
+  const count = (f, here) => chipCounts(some, f, ["s:.", "p:1", "p:2", "p:-", "-working", "age:>1d"], { here, now: NOW });
+  assert.deepEqual(count("", "s2"), [2, 1, 1, 1, 2, 1]);
+  // p:1 on: the other priority chips still count their own rows, the rest count within P1.
+  assert.deepEqual(count("p:1", "s2"), [0, 1, 1, 1, 0, 0]);
+  assert.deepEqual(count("-working parser", "s2"), [1, 0, 1, 0, 1, 0]);
 });

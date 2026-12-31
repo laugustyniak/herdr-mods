@@ -232,6 +232,20 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
     matches(r, q.text));
 }
 
+// The kind of a chip's token that only one value of counts at a time, if any.
+const kindOf = (token) => ["p:", "age:", "s:"].find((k) => token.startsWith(k));
+const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
+
+// How many rows each chip would show: its token in place of its kind's, the other filters as they are.
+export function chipCounts(rows, filter, tokens, opts) {
+  const { text } = parseQuery(filter);
+  // The free text is matched once, not once per chip.
+  const hits = rows.filter((r) => matches(r, text));
+  const free = new Set(text.split(" "));
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w));
+  return tokens.map((token) => select(hits, [...words.filter((w) => !ofKind(w, token)), token].join(" "), opts).length);
+}
+
 // Whether a chip's token is in the filter text.
 export function hasToken(filter, token) {
   if (token.startsWith("p:")) return parseQuery(filter).prio.includes(token.slice(2));
@@ -242,9 +256,8 @@ export function hasToken(filter, token) {
 // "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
   const on = hasToken(filter, token);
-  const kind = ["p:", "age:", "s:"].find((k) => token.startsWith(k));
-  const words = String(filter ?? "").split(/\s+/).filter(Boolean)
-    .filter((w) => (kind ? !w.toLowerCase().startsWith(kind) : w.toLowerCase() !== token));
+  const kind = kindOf(token);
+  const words = String(filter ?? "").split(/\s+/).filter(Boolean).filter((w) => !ofKind(w, token));
   if (kind === "p:") {
     const v = token.slice(2);
     const set = parseQuery(filter).prio.filter((p) => p !== v);
