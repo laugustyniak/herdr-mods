@@ -243,12 +243,16 @@ export function tileParts(r, { compact, on = false, page = false }) {
   };
 }
 
+// Lines the next line takes, at most `wrap`. With slack: a sentence near the estimate may wrap, and
+// its height is fixed, so the end would be cut without a sign.
+export const nextLines = (next, wrap, perLine) => Math.min(wrap, Math.max(1, Math.ceil(next.length / Math.max(1, perLine - 12))));
+
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
 // is (39), then the next line, the suggestion, the report, the note and the reason where shown, 5 px
 // between each.
 export function rowHeight({ next = "", wrap = 1, suggest = null, text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + 5 + (next ? 5 + lines(next, wrap) * 19.5 : 0) + (suggest ? 5 + 20 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
+  return 22 + 23 + 39 + 5 + (next ? 5 + nextLines(next, wrap, perLine) * 19.5 : 0) + (suggest ? 5 + 20 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
     + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 

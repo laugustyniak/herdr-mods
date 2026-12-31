@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -846,4 +846,13 @@ test("the suggestion is a row of its own, counted in the height", () => {
   const per = charsPerLine(486), parts = tileParts({ text: "x", pick: "a" }, { compact: true });
   assert.deepEqual(parts.suggest, { pick: "a", line: "" });
   assert.equal(rowHeight(parts, per, 1) - rowHeight({ ...parts, suggest: null }, per, 1), 5 + 20);
+});
+
+test("nextLines: the chosen tile takes the second line before the estimate is full", () => {
+  // Words wrap early and letters differ in width: a sentence just under a line's estimate may not fit.
+  assert.equal(nextLines("x".repeat(75), 2, 80), 2);
+  assert.equal(nextLines("x".repeat(68), 2, 80), 1);
+  assert.equal(nextLines("x".repeat(90), 2, 50), 2);
+  // The others are one line, cut with "…".
+  assert.equal(nextLines("x".repeat(90), 1, 80), 1);
 });

@@ -26,7 +26,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -806,7 +806,7 @@ export default class Feed extends View {
       .child(this.where(o, r))
       // What the session needs, in one sentence; as tall as height() counts it.
       .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
-        .h(19.5 * Math.min(parts.wrap, Math.max(1, Math.ceil(parts.next.length / perLine)))).overflow_hidden().text_color(o.fg)
+        .h(19.5 * nextLines(parts.next, parts.wrap, perLine)).overflow_hidden().text_color(o.fg)
         .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
       .when(Boolean(parts.suggest), (el) => el.child(this.suggestion(o, r, parts.suggest)))
       .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
