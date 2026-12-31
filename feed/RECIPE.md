@@ -19,7 +19,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
   and a half-strength accent border. No coloured fills. Steps are worked out
   from `popover` and `foreground`: a theme's hover may be see-through.
-- Line 1: a colored status dot, the short name (`short` label, else tab name;
+- Line 1: a colored status dot, the agent's icon (`program.icon` of `agents()`,
+  one muted colour), the short name (`short` label, else tab name;
   14.5 semibold, bold when it needs you), the time since its last reply ("4m
   ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. The
   lines below share one left edge, under the name. Two small lines say where it

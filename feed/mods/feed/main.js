@@ -21,7 +21,7 @@
 // An agent's words come from its Claude Code transcript (read on the machine it
 // runs on), else Claude's status message, else the end of its screen.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
@@ -566,6 +566,7 @@ export default class Feed extends View {
         status: a.status,
         space: a.space_name,
         spaceId: a.space,
+        icon: a.program?.icon ?? null,
         tab: a.tab_name,
         // The herdr-prio short name; for a tab nobody named ("3"), the session's own title.
         name: s.short || (/^\d*$/.test(a.tab_name ?? "") ? (s.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "") : a.tab_name) || a.tab_name,
@@ -663,6 +664,8 @@ export default class Feed extends View {
       .child(
         h_flex().gap(9).items_center().text_size(14.5)
           .child(div().flex_none().w(8).h(8).rounded_full().bg(dot))
+          // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
+          .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(o.fg).child(r.name))
           .child(div().flex_1())
