@@ -166,13 +166,15 @@ export function tierOf(v) {
 const TYPES = "(?:feat|fix|chore|docs|refactor|test)";
 
 // The first issue or PR a row refers to, as "repo #n": a GitHub URL (its repo), "#n", or a branch
-// name like feat/12-x, looked for in the branch, tab, short name and report. Null without one.
+// name like feat/12-x, looked for in the branch, tab and short name; in the report only a URL,
+// its other numbers are about other things. Null without one.
 export function issueOf(r) {
-  for (const [field, sep] of [["branch", "[/-]"], ["tab", "[/-]"], ["short", "[/-]"], ["text", "/"]]) {
+  for (const field of ["branch", "tab", "short", "text"]) {
     const s = String(r[field] ?? "");
     const url = /github\.com\/[^/\s]+\/([\w.-]+)\/(?:issues|pull)\/(\d+)/.exec(s);
     if (url) return `${url[1]} #${url[2]}`;
-    const n = /(?<![\w&#])#(\d{1,5})(?![\w-])/.exec(s)?.[1] ?? new RegExp(`(?<![\\w-])${TYPES}${sep}(\\d{1,5})(?!\\w)`).exec(s)?.[1];
+    if (field === "text") continue;
+    const n = /(?<![\w&#])#(\d{1,5})(?![\w-])/.exec(s)?.[1] ?? new RegExp(`(?<![\\w-])${TYPES}[/-](\\d{1,5})(?!\\w)`).exec(s)?.[1];
     if (n) return `${r.repo} #${n}`;
   }
   return null;
@@ -227,7 +229,8 @@ function wordsOf(hay) {
   return [...out];
 }
 
-// Every word of the filter is in the row, or nearly: one typo in a word of 4-7 letters, two from 8.
+// Every word of the filter is in the row, or nearly: one typo in a word of 4-7 letters, two from 8,
+// none in a word with digits.
 export function matches(r, filter) {
   const asked = String(filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!asked.length) return true;
@@ -235,7 +238,8 @@ export function matches(r, filter) {
   let words;
   return asked.every((w) => {
     if (hay.includes(w)) return true;
-    const max = w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
+    // A number one digit off is another number.
+    const max = /\d/.test(w) ? 0 : w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
     return max > 0 && (words ??= wordsOf(hay)).some((h) => Math.abs(h.length - w.length) <= max && typos(w, h) <= max);
   });
 }
@@ -262,6 +266,34 @@ export function viewsOf(list, sorts, groupings, group) {
 // past does nothing), no row has a topic, and the last try is over 10 minutes old.
 export function dueTopics({ group, since, rows, running, tried }, now) {
   return group === "topic" && now - since >= 1500 && !running && now - tried >= 600000 && !rows.some((r) => r.topic);
+}
+
+// fn over the items, at most 8 running at once (each is a process or a request); results in order.
+export async function pooled(items, fn) {
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, worker));
+  return out;
+}
+
+// Ends a session as deck does: keep off (else core brings a shell back), then kill; its pane goes
+// with it. "" when done, else why not, with keep put back as it was.
+export async function endSession(hc, address) {
+  const run = (args) => hc(args).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+  const got = await run(["get", address, "--json"]);
+  let kept = false;
+  try { kept = got.code === 0 && JSON.parse(got.stdout).keep === true; } catch {}
+  await run(["keep", address, "--off"]);
+  const x = await run(["kill", address]);
+  if (x.code === 0) return "";
+  if (kept) await run(["keep", address]);
+  return x.stderr.trim().slice(-200) || `exit ${x.code}`;
 }
 
 // What a key acts on: the marked rows among those shown, or the selected one when none is marked.

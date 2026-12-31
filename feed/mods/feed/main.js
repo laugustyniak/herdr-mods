@@ -25,7 +25,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -252,7 +252,7 @@ export default class Feed extends View {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
       const addrs = targets.map((r) => r.address);
       this.marks.clear();
-      setPrio(addrs, p).catch(() => {}).then(() => Promise.all(addrs.map((a) => this.refresh(a)))).then(() => this.cx.notify());
+      setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
     }
     this.cx.notify();
   }
@@ -277,15 +277,12 @@ export default class Feed extends View {
     this.cx.notify();
   }
 
-  // As deck ends a session: keep off (else core brings a shell back), then kill; its pane goes with it.
   async closeSessions(rows) {
-    const failed = [];
-    for (const r of rows) {
-      await hc(["keep", r.address, "--off"]).catch(() => {});
-      const x = await hc(["kill", r.address]).catch((e) => ({ code: 1, stderr: String(e) }));
-      if (x.code === 0) this.marks.delete(r.address);
-      else failed.push(`${r.name}: ${x.stderr.trim().slice(-200)}`);
-    }
+    const failed = (await pooled(rows, async (r) => {
+      const why = await endSession(hc, r.address);
+      if (!why) this.marks.delete(r.address);
+      return why && `${r.name}: ${why}`;
+    })).filter(Boolean);
     notify(failed.length
       ? { title: "Not closed", body: failed.join("\n"), level: "error" }
       : { title: "Closed", body: rows.map((r) => r.name).join(", "), level: "success", timeout: 4000 });
@@ -310,7 +307,7 @@ export default class Feed extends View {
         h_flex().flex_none().gap(8).text_size(12.5)
           .child(div().flex_none().w(66).text_color(busy(r) ? o.need : o.dim).child(STATUS[r.status] ?? r.status))
           .child(div().min_w(0).truncate().text_color(o.fg).child(r.name))
-          .child(div().min_w(0).truncate().text_color(o.dim).child(`${r.repo} · ${r.space}`)))));
+          .child(div().min_w(0).truncate().text_color(o.dim).child(`${r.host} · ${r.repo} · ${r.space}`)))));
   }
 
   toggleMark(address) {
@@ -319,12 +316,11 @@ export default class Feed extends View {
 
   // Writes a label of the page; a remote agent's too (hc takes the address).
   async label(rows, kv) {
-    const failed = [];
-    for (const r of rows) {
+    const failed = (await pooled(rows, async (r) => {
       const x = await hc(["label", r.address, kv]).catch((e) => ({ code: 1, stderr: String(e) }));
-      if (x.code !== 0) failed.push(`${r.name}: ${x.stderr.trim().slice(-200)}`);
       await this.refresh(r.address);
-    }
+      return x.code !== 0 && `${r.name}: ${x.stderr.trim().slice(-200)}`;
+    })).filter(Boolean);
     if (failed.length) notify({ title: "Triage", body: failed.join("\n"), level: "error" });
     this.cx.notify();
   }

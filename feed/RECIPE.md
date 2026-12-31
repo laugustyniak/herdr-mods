@@ -28,8 +28,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 ## How it behaves
 
 - Type to filter (repo, space, tab, branch, text, short name, `topic` label).
-  Every word must match: as a substring, else with one typo in a word of 4-7
-  letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
+  Every word must match: as a substring, else (words without digits) with one
+  typo in a word of 4-7 letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
   parts too). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
@@ -56,15 +56,15 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   the others by their best row. The popup starts by repo, the page with none.
 - Worktree groups are `repo/<folder>` for a linked worktree, the repo for the
   main checkout. Issue groups are `repo #n` from the first GitHub issue/PR URL,
-  `#n` or `feat/12-x`-like name in the branch, tab, short name, then the agent's
-  text (`issueOf`); else "no issue". Topic groups are the `topic` label, else
+  `#n` or `feat/12-x`-like name in the branch, tab or short name, else a URL in
+  the agent's text (`issueOf`); else "no issue". Topic groups are the `topic` label, else
   "no topic". While no row has a topic, staying on this grouping for 1.5 s
   (checked by the 5 s poll, so cycling past runs nothing) or picking a view that
   uses it runs prop `topics` (shell command, `zsh -lc`, default `herdr-prio
   --topics`, which writes `topic=<name>`), one at a time and at most once per 10
   minutes.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
-  the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
+  the model (`setPrio` of `prio.js`, a copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.
 - `alt-m` marks or unmarks the selected row (so does ctrl- or shift-click),
   `alt-a` marks all shown, `alt-u` clears. A marked row has a `✓` and an accent
@@ -73,7 +73,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   when all marks are hidden), with no marks to the selected one; priority, done
   and snooze then clear the marks. A note stays on one row.
 - `alt-x` asks to close the marked sessions, else the selected one: the list
-  gives way to their names, repos, spaces and status, with a warning line when
+  gives way to their names, hosts, repos, spaces and status, with a warning line when
   any is working or needs you. Only Enter in the filter box or the Close button
   confirms; a second `alt-x` does nothing. Esc, Cancel, typing or a click in the
   filter or focus field (on the page also their gaining focus), arrows, any
@@ -81,7 +81,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   never confirms. A
   session that became working or "needs you" since the list was shown is asked
   about again. Closing is `hc keep <addr> --off`, then `hc kill <addr>` (the
-  pane goes with it, remote addresses work); failures are notified.
+  pane goes with it, remote addresses work); a failed kill turns keep back on if
+  it was on, and is notified. Bulk priority, labels and closes run at most 8 at
+  a time (`pooled`).
 - Reply time is `status_ms` of `hc get <addr> --json`.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
@@ -140,7 +142,8 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `mod.json`: overlay popup, `place: "none"`.
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
-- `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
+- `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
+  `setPrio` reports manual overrides to herdr-prio one at a time.
 - `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

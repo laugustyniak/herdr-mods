@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS, dueTopics } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -239,7 +239,8 @@ test("issueOf takes the first ref from branch, tab, short, text", () => {
   assert.equal(of({ branch: "main", tab: "fix-45-crash" }), "m #45");
   assert.equal(of({ short: "review #7" }), "m #7");
   assert.equal(of({ text: "Opened https://github.com/o/other-repo/pull/30 today, closes #2." }), "other-repo #30");
-  assert.equal(of({ text: "Merged fix/8-thing." }), "m #8");
+  // The report mentions other numbers: only a URL counts there.
+  assert.equal(of({ text: "Merged fix/8-thing, see #12." }), null);
   assert.equal(of({ branch: "release-2026-12", text: "colour #123456, a#3, &#39; and step test-1" }), null);
 });
 
@@ -369,4 +370,49 @@ test("dueTopics: stayed on topic grouping, no row has one, not running, one try 
   assert.ok(!due({ running: true }));
   assert.ok(!due({ rows: [{}, { topic: "billing" }] }));
   assert.ok(!due({ tried: 500_000 }) && due({ tried: 400_000 }));
+});
+
+test("pooled: at most 8 at once, results in order", async () => {
+  let running = 0, most = 0;
+  const out = await pooled([...Array(30).keys()], async (i) => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 30 - i));
+    running--;
+    return i * 2;
+  });
+  assert.equal(most, 8);
+  assert.deepEqual(out, [...Array(30).keys()].map((i) => i * 2));
+});
+
+// hc answering get with the keep flag and kill with a code.
+const fake = (keep, code) => {
+  const calls = [];
+  const hc = async ([cmd, ...args]) => {
+    calls.push([cmd, ...args].join(" "));
+    if (cmd === "get") return { code: 0, stdout: JSON.stringify({ keep }) };
+    return { code: cmd === "kill" ? code : 0, stdout: "", stderr: cmd === "kill" && code ? "machine away\n" : "" };
+  };
+  return { hc, calls };
+};
+
+test("endSession: keep off, then kill; a failed kill puts keep back", async () => {
+  const ok = fake(true, 0);
+  assert.equal(await endSession(ok.hc, "t1"), "");
+  assert.deepEqual(ok.calls, ["get t1 --json", "keep t1 --off", "kill t1"]);
+  const kept = fake(true, 1);
+  assert.equal(await endSession(kept.hc, "t1"), "machine away");
+  assert.equal(kept.calls.at(-1), "keep t1");
+  // One that was not kept is left that way.
+  const plain = fake(false, 1);
+  await endSession(plain.hc, "t1");
+  assert.equal(plain.calls.at(-1), "kill t1");
+  assert.equal(await endSession(async () => { throw new Error("gone"); }, "t1"), "Error: gone");
+  // An answer to get that is not JSON leaves keep unknown; the session still ends.
+  assert.equal(await endSession(async () => ({ code: 0, stdout: "" }), "t1"), "");
+});
+
+test("words with digits match only as written", () => {
+  const r = { text: "Release 2025 of api-v12, see ticket 4711a." };
+  for (const f of ["2025", "v12", "4711a", "relaese"]) assert.ok(matches(r, f), f);
+  for (const f of ["2026", "v13", "4711b", "api-v13"]) assert.ok(!matches(r, f), f);
 });
