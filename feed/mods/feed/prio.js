@@ -109,6 +109,7 @@ export async function setPrio(addrs, p) {
     if (r.code !== 0) failed.push(`${a}: ${r.stderr.trim()}`);
   }
   if (failed.length) notify({ title: "Priority not set", body: failed.join("\n"), level: "error" });
-  // Langfuse gets the override; nothing to wait for.
-  for (const a of addrs) herdrPrio(["--set", a, String(p)]).catch(() => {});
+  // Langfuse gets the override; nothing to wait for. One at a time: a bulk set must not start
+  // a process per session at once.
+  (async () => { for (const a of addrs) await herdrPrio(["--set", a, String(p)]).catch(() => {}); })();
 }

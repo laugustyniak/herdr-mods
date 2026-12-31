@@ -15,40 +15,85 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   sort, the grouping and the active filters.
 - One row per agent: a colored dot and status word (needs you, working, done,
   idle), the short name (`short` label, else tab name), the time since its last
-  reply ("4m ago") and a colored P1-P4 pill. Below: repo, branch (mono) and
-  space name, muted. Below that: the last 3 sentences the agent wrote, muted.
+  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below, two small lines saying where it runs: host (`local`, else the machine
+  of the address), repo, space / tab; then branch (mono; in a linked worktree
+  `wt <folder>`, once when the folder is the branch) and the directory (`~` for
+  any home, cut in the middle). Host is coloured by its name; repo, branch and
+  directory by the repo; space / tab by the space: a hash of the field and value picks a text
+  colour from five (ansi2, ansi5, ansi6, orange mixed from ansi1 and ansi3, the
+  foreground; no fills). Below that: the last 3 sentences the agent wrote, muted.
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
 ## How it behaves
 
-- Type to filter (repo, space, tab, text, short name). Up/Down move, Enter goes
+- Type to filter (repo, space, tab, branch, text, short name, `topic` label).
+  Every word must match: as a substring, else (words without digits) with one
+  typo in a word of 4-7 letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
+  parts too). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
-  and `p:-` (unrated), `st:blocked,idle,done` (`blocked` is "needs you"),
+  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `st:blocked,idle,done` (`blocked` is "needs you"),
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
 - A chip adds or removes its token in the box, so the box is the only filter
-  state. "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+  state. Each chip shows how many rows it would match with the other filters
+  as they are (its token in place of its kind's). "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+- `alt-v` cycles the saved views; a view sets the filter text, sort and grouping,
+  and its name leads the summary while all three still match. Built in: all
+  (nothing filtered), decide (`st:blocked p:1,2`), cleanup (`st:idle,done
+  age:>1d`, oldest first), here (`s:. -working`). Prop `views`, an array of
+  `{name, filter, sort, group}`, replaces them; `sort` is `triage` (page),
+  `prio`, `recent`, `oldest` or `status`; left out or unknown, sort and group
+  are the mode's own.
 - `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
   oldest reply (unknown last), status (needs you, done, idle, working); ties
   newest first. The page starts with, and also cycles through, triage.
-- `tab` (popup) or `alt-g` cycles the grouping: repo, space, priority, status,
-  none. Repo and space groups are ordered by their best row, priority and
-  status groups by rank. The popup starts by repo, the page with none.
+- `tab` (popup) or `alt-g` cycles the grouping: repo, space, worktree, issue,
+  topic, priority, status, none. Priority and status groups are ordered by rank,
+  the others by their best row. The popup starts by repo, the page with none.
+- Worktree groups are `repo/<folder>` for a linked worktree, the repo for the
+  main checkout. Issue groups are `repo #n` from the first GitHub issue/PR URL,
+  `#n` or `feat/12-x`-like name in the branch, tab or short name, else a URL in
+  the agent's text (`issueOf`); else "no issue". Topic groups are the `topic` label, else
+  "no topic". While no row has a topic, staying on this grouping for 1.5 s
+  (checked by the 5 s poll, so cycling past runs nothing) or picking a view that
+  uses it runs prop `topics` (shell command, `zsh -lc`, default `herdr-prio
+  --topics`, which writes `topic=<name>`), one at a time and at most once per 10
+  minutes.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
-  the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
+  the model (`setPrio` of `prio.js`, a copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.
+- `alt-m` marks or unmarks the selected row (so does ctrl- or shift-click),
+  `alt-a` marks all shown, `alt-u` clears. A marked row has a `✓` and an accent
+  outline; the summary says "N marked", and how many of them the filter hides.
+  Priority, done, snooze and close apply to the marked rows that are shown (none
+  when all marks are hidden), with no marks to the selected one; priority, done
+  and snooze then clear the marks. A note stays on one row.
+- `alt-x` asks to close the marked sessions, else the selected one: the list
+  gives way to their names, hosts, repos, spaces and status, with a warning line when
+  any is working or needs you. Only Enter in the filter box or the Close button
+  confirms; a second `alt-x` does nothing. Esc, Cancel, typing or a click in the
+  filter or focus field (on the page also their gaining focus), arrows, any
+  other command and 15 s without an answer cancel; Enter in the focus field
+  never confirms. A
+  session that became working or "needs you" since the list was shown is asked
+  about again. Closing is `hc keep <addr> --off`, then `hc kill <addr>` (the
+  pane goes with it, remote addresses work); a failed kill turns keep back on if
+  it was on, and is notified. Bulk priority, labels and closes run at most 8 at
+  a time (`pooled`).
 - Reply time is `status_ms` of `hc get <addr> --json`.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
   Then the last 3 sentences, markdown stripped, at most 320 characters (the end
   is kept).
 - Repo name: parent folder of `git rev-parse --path-format=absolute
-  --git-common-dir`, so `.worktrees/<branch>` groups with its repo; a folder
-  that is not git is named by its own folder. Asked once per folder.
+  --git-common-dir --git-dir --show-toplevel`'s first line, so `.worktrees/<branch>`
+  groups with its repo; a folder that is not git is named by its own folder. A
+  git dir other than the common one means a linked worktree, named by its
+  toplevel folder. Asked once per folder.
 - Polling runs only while the popup is open: every 5 s, 8 agents at a time,
   drawing what is cached first and again when something changed.
 
@@ -97,7 +142,8 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `mod.json`: overlay popup, `place: "none"`.
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
-- `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
+  `setPrio` reports manual overrides to herdr-prio one at a time.
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

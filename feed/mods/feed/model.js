@@ -61,6 +61,45 @@ export function repoOf(commonDir, cwd = "") {
   return base(cwd) || "?";
 }
 
+// `git rev-parse --path-format=absolute --git-common-dir --git-dir --show-toplevel` -> the repo, and
+// the folder of the linked worktree (its git dir is not the common one), null in the main checkout.
+export function placeOf(out, cwd = "") {
+  const [common = "", own = "", top = ""] = String(out ?? "").split("\n").map((l) => l.trim());
+  return { repo: repoOf(common, cwd), tree: top && own !== common ? repoOf("", top) : null };
+}
+
+// At most max characters, cut in the middle: a path's start and its folder both stay.
+export function midCut(text, max) {
+  if (text.length <= max) return text;
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, max - 1 - tail)}…${text.slice(text.length - tail)}`;
+}
+
+// A home folder of any machine as ~.
+export const tilde = (path) => path.replace(/^(\/(home|Users)\/[^/]+|\/root)(?=\/|$)/, "~");
+
+// The same value picks the same entry, on every run (FNV-1a, then stirred: the palette is small).
+export function pick(palette, value) {
+  let h = 0x811c9dc5;
+  for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return palette[((h ^ (h >>> 16)) >>> 0) % palette.length];
+}
+
+// Halfway between two "#rrggbb" colours: a hue a theme has no slot for (orange).
+export function mix(a, b) {
+  const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
+  const [x, y] = [rgb(a), rgb(b)];
+  return x && y ? `#${x.map((v, i) => Math.round((v + y[i]) / 2).toString(16).padStart(2, "0")).join("")}` : a;
+}
+
+// The branch, and in a linked worktree its folder ("wt"), said once when the folder is the branch.
+export function branchLabel(branch, tree) {
+  if (!tree) return branch ?? "";
+  if (tree === branch?.replaceAll("/", "-")) return `wt ${branch}`;
+  return [`wt ${tree}`, branch].filter(Boolean).join(" · ");
+}
+
 export function ago(ms, now) {
   if (!ms) return "";
   const m = Math.floor((now - ms) / 60000);
@@ -118,7 +157,33 @@ export function focusHit(r, words) {
   return words.some((w) => hay.includes(w));
 }
 
+// A tier label ("1", "T1", 1) as 1..9, else null (as in deck).
+export function tierOf(v) {
+  const n = Number(String(v ?? "").replace(/^T/i, ""));
+  return n >= 1 && n <= 9 && String(v ?? "").trim() !== "" ? n : null;
+}
+
+const TYPES = "(?:feat|fix|chore|docs|refactor|test)";
+
+// The first issue or PR a row refers to, as "repo #n": a GitHub URL (its repo), "#n", or a branch
+// name like feat/12-x, looked for in the branch, tab and short name; in the report only a URL,
+// its other numbers are about other things. Null without one.
+export function issueOf(r) {
+  for (const field of ["branch", "tab", "short", "text"]) {
+    const s = String(r[field] ?? "");
+    const url = /github\.com\/[^/\s]+\/([\w.-]+)\/(?:issues|pull)\/(\d+)/.exec(s);
+    if (url) return `${url[1]} #${url[2]}`;
+    if (field === "text") continue;
+    const n = /(?<![\w&#])#(\d{1,5})(?![\w-])/.exec(s)?.[1] ?? new RegExp(`(?<![\\w-])${TYPES}[/-](\\d{1,5})(?!\\w)`).exec(s)?.[1];
+    if (n) return `${r.repo} #${n}`;
+  }
+  return null;
+}
+
 const GROUP = {
+  worktree: (r) => (r.tree ? `${r.repo}/${r.tree}` : r.repo),
+  issue: (r) => issueOf(r) ?? "no issue",
+  topic: (r) => r.topic || "no topic",
   repo: (r) => r.repo,
   space: (r) => r.space,
   priority: (r) => (r.prio == null ? "unrated" : `P${r.prio}`),
@@ -127,7 +192,7 @@ const GROUP = {
 };
 
 // Rows already in order -> [{ repo, rows }], `repo` being the group's heading whatever it groups by.
-// Repos and spaces are ordered by their best (first) row, priorities and statuses by their own rank.
+// Priorities and statuses are ordered by their own rank, the other groups by their best (first) row.
 export function groups(rows, by = "repo") {
   const ranked = by === "priority" ? order(rows, "prio") : by === "status" ? order(rows, "status") : rows;
   const m = new Map(ranked.map((r) => [GROUP[by](r), []]));
@@ -137,9 +202,134 @@ export function groups(rows, by = "repo") {
 
 export const groupOf = (r, by) => GROUP[by](r);
 
+// Damerau-Levenshtein distance (neighbours swapped count as one typo).
+function typos(a, b) {
+  let before, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], before[j - 2] + 1);
+    }
+    [before, prev] = [prev, cur];
+  }
+  return prev[b.length];
+}
+
+// The words a typo is measured against: whole ones, their hyphen parts and runs of parts
+// ("12-ai-tax-etl" holds "ai-tax").
+function wordsOf(hay) {
+  const out = new Set();
+  for (const word of hay.split(/[^\p{L}\p{N}_-]+/u)) {
+    const parts = word.split(/[-_]/);
+    for (let i = 0; i < parts.length; i++)
+      for (let j = i + 1; j <= parts.length; j++) out.add(parts.slice(i, j).join("-"));
+  }
+  out.delete("");
+  return [...out];
+}
+
+// Every word of the filter is in the row, or nearly: one typo in a word of 4-7 letters, two from 8,
+// none in a word with digits.
 export function matches(r, filter) {
-  const f = (filter ?? "").trim().toLowerCase();
-  return !f || [r.repo, r.space, r.tab, r.branch, r.text, r.short].join(" ").toLowerCase().includes(f);
+  const asked = String(filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!asked.length) return true;
+  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic].join(" ").toLowerCase();
+  let words;
+  return asked.every((w) => {
+    if (hay.includes(w)) return true;
+    // A number one digit off is another number.
+    const max = /\d/.test(w) ? 0 : w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
+    return max > 0 && (words ??= wordsOf(hay)).some((h) => Math.abs(h.length - w.length) <= max && typos(w, h) <= max);
+  });
+}
+
+// Saved views (prop views replaces them): a filter box text, a sort and a grouping.
+const VIEWS = [
+  { name: "all" },
+  { name: "decide", filter: "st:blocked p:1,2" },
+  { name: "cleanup", filter: "st:idle,done age:>1d", sort: "oldest" },
+  { name: "here", filter: "s:. -working" },
+];
+
+// The views with every field filled: no sort or group, or one not known here, is the mode's own.
+export function viewsOf(list, sorts, groupings, group) {
+  return (Array.isArray(list) && list.length ? list : VIEWS).map((v, i) => ({
+    name: String(v?.name || `view ${i + 1}`),
+    filter: String(v?.filter ?? ""),
+    sort: sorts.includes(v?.sort) ? v.sort : sorts[0],
+    group: groupings.includes(v?.group) ? v.group : group,
+  }));
+}
+
+// Whether to run the topics command now: the list has stayed grouped by topic (1.5 s, so cycling
+// past does nothing), no row has a topic, and the last try is over 10 minutes old.
+export function dueTopics({ group, since, rows, running, tried }, now) {
+  return group === "topic" && now - since >= 1500 && !running && now - tried >= 600000 && !rows.some((r) => r.topic);
+}
+
+// fn over the items, at most 8 running at once (each is a process or a request); results in order.
+export async function pooled(items, fn) {
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, worker));
+  return out;
+}
+
+// Ends a session as deck does: keep off (else core brings a shell back), then kill; its pane goes
+// with it. "" when done, else why not, with keep put back as it was.
+export async function endSession(hc, address) {
+  const run = (args) => hc(args).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+  const got = await run(["get", address, "--json"]);
+  let kept = false;
+  try { kept = got.code === 0 && JSON.parse(got.stdout).keep === true; } catch {}
+  await run(["keep", address, "--off"]);
+  const x = await run(["kill", address]);
+  if (x.code === 0) return "";
+  if (kept) await run(["keep", address]);
+  return x.stderr.trim().slice(-200) || `exit ${x.code}`;
+}
+
+// What a key acts on: the marked rows among those shown, or the selected one when none is marked.
+// A row the filter hides is never acted on.
+export function targetsOf(shown, marks, selected) {
+  return marks.size ? shown.filter((r) => marks.has(r.address)) : selected ? [selected] : [];
+}
+
+// A session whose end would lose something: it is working, or it waits for you.
+export const busy = (r) => r.status === "working" || r.status === "blocked";
+
+export function closeWarning(rows) {
+  const count = (s) => rows.filter((r) => r.status === s).length;
+  const [working, blocked] = [count("working"), count("blocked")];
+  const said = [working && `${working} working`, blocked && `${blocked} needs you`].filter(Boolean).join(", ");
+  return said && `${said}: closing ends that work.`;
+}
+
+// A close left unanswered is dropped: the page block lives forever.
+export const ASK_MS = 15000;
+
+// The close question, one event at a time: "ask" (rows: what a key would act on), "confirm" (rows:
+// all there are now), "cancel", "expire". asking is null or { addrs, warned, at }; close: what to end.
+export function closeStep(asking, event, rows, now) {
+  const open = asking && now - asking.at <= ASK_MS ? asking : null;
+  const question = (list) => ({ addrs: list.map((r) => r.address), warned: new Set(list.filter(busy).map((r) => r.address)), at: now });
+  const no = { asking: null, close: [] };
+  if (event === "cancel") return no;
+  if (event === "expire") return { asking: open, close: [] };
+  // Asked already: the key again is a repeat, not an answer.
+  if (event === "ask") return { asking: open ?? (rows.length ? question(rows) : null), close: [] };
+  const there = open ? rows.filter((r) => open.addrs.includes(r.address)) : [];
+  if (!there.length) return no;
+  // One started working or asking since the list was shown: show it and ask again.
+  if (there.some((r) => busy(r) && !open.warned.has(r.address))) return { asking: { ...question(there), addrs: open.addrs }, close: [] };
+  return { asking: null, close: there };
 }
 
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
@@ -151,17 +341,18 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
-// The filter box's text -> the tokens (s: p: st: -status age:) and the free text left over.
+// The filter box's text -> the tokens (s: p: t: st: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], status: [], not: [], age: 0 };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0 };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, key, value] = /^(s|p|st|age):(.*)$/.exec(w) ?? [];
+    const [, key, value] = /^(s|p|t|st|age):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
     if (key === "s") q.spaces.push(...values);
     else if (key === "p") q.prio.push(...values.filter((v) => /^[1-4-]$/.test(v)));
+    else if (key === "t") q.tier.push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
@@ -183,10 +374,25 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
   return rows.filter((r) =>
     (!q.spaces.length || q.spaces.some((s) => inSpace(r, s))) &&
     (!q.prio.length || q.prio.includes(String(r.prio ?? "-"))) &&
+    (!q.tier.length || q.tier.includes(String(r.tier ?? "-"))) &&
     (!q.status.length || q.status.includes(r.status)) &&
     !q.not.includes(r.status) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
     matches(r, q.text));
+}
+
+// The kind of a chip's token that only one value of counts at a time, if any.
+const kindOf = (token) => ["p:", "age:", "s:"].find((k) => token.startsWith(k));
+const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
+
+// How many rows each chip would show: its token in place of its kind's, the other filters as they are.
+export function chipCounts(rows, filter, tokens, opts) {
+  const { text } = parseQuery(filter);
+  // The free text is matched once, not once per chip.
+  const hits = rows.filter((r) => matches(r, text));
+  const free = new Set(text.split(" "));
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w));
+  return tokens.map((token) => select(hits, [...words.filter((w) => !ofKind(w, token)), token].join(" "), opts).length);
 }
 
 // Whether a chip's token is in the filter text.
@@ -199,9 +405,8 @@ export function hasToken(filter, token) {
 // "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
   const on = hasToken(filter, token);
-  const kind = ["p:", "age:", "s:"].find((k) => token.startsWith(k));
-  const words = String(filter ?? "").split(/\s+/).filter(Boolean)
-    .filter((w) => (kind ? !w.toLowerCase().startsWith(kind) : w.toLowerCase() !== token));
+  const kind = kindOf(token);
+  const words = String(filter ?? "").split(/\s+/).filter(Boolean).filter((w) => !ofKind(w, token));
   if (kind === "p:") {
     const v = token.slice(2);
     const set = parseQuery(filter).prio.filter((p) => p !== v);

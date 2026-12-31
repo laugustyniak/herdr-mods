@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -197,4 +197,222 @@ test("groups by space, priority, status, none", () => {
   assert.deepEqual(keys("status"), ["needs you", "idle", "working"]);
   assert.deepEqual(groups(sorted, "none").map((g) => g.rows.length), [3]);
   assert.deepEqual(groups([], "none"), []);
+});
+
+test("matches tolerates typos by word length, every word has to match", () => {
+  const r = { repo: "herdr-mods", space: "work", tab: "t1", branch: "feat/12-ai-tax-etl", text: "Migracja bazy gotowa.", topic: "billing" };
+  for (const f of ["hedr", "migarcja", "ai-txa", "migracj bazy", "billnig", "etl work"]) assert.ok(matches(r, f), f);
+  // Under four letters there is no tolerance; over it one typo, over seven two.
+  for (const f of ["wrk", "hxdx", "migarcja zzz", "mxgxxcja"]) assert.ok(!matches(r, f), f);
+  assert.ok(matches({ text: "deployment" }, "depolymnet"));
+});
+
+test("tier: label forms, t: token, t:- for none, half typed ignored", () => {
+  assert.deepEqual(["1", 1, "T2", "t3", "", null, "x", "0"].map(tierOf), [1, 1, 2, 3, null, null, null, null]);
+  const r = [{ address: "a", tier: 1 }, { address: "b", tier: 2 }, { address: "c", tier: null }, { address: "d", tier: 3 }];
+  const got = (f) => select(r, f).map((x) => x.address).join("");
+  assert.equal(got("t:1,2"), "ab");
+  assert.equal(got("t:T1"), "a");
+  assert.equal(got("t:-"), "c");
+  assert.equal(got("t:"), "abcd");
+  assert.deepEqual(parseQuery("t:1 x").text, "x");
+});
+
+test("chipCounts: each chip alone in its kind, under the other filters", () => {
+  const count = (f, here) => chipCounts(some, f, ["s:.", "p:1", "p:2", "p:-", "-working", "age:>1d"], { here, now: NOW });
+  assert.deepEqual(count("", "s2"), [2, 1, 1, 1, 2, 1]);
+  // p:1 on: the other priority chips still count their own rows, the rest count within P1.
+  assert.deepEqual(count("p:1", "s2"), [0, 1, 1, 1, 0, 0]);
+  assert.deepEqual(count("-working parser", "s2"), [1, 0, 1, 0, 1, 0]);
+});
+
+test("placeOf: repo of the git dirs, and the folder of a linked worktree only", () => {
+  const main = "/h/r/.git\n/h/r/.git\n/h/r\n";
+  assert.deepEqual(placeOf(main, "/h/r/sub"), { repo: "r", tree: null });
+  assert.deepEqual(placeOf("/h/r/.git\n/h/r/.git/worktrees/feat-1\n/h/r/.worktrees/feat-1\n", "/h/r/.worktrees/feat-1"), { repo: "r", tree: "feat-1" });
+  assert.deepEqual(placeOf("", "/h/notes"), { repo: "notes", tree: null });
+});
+
+test("issueOf takes the first ref from branch, tab, short, text", () => {
+  const of = (x) => issueOf({ repo: "m", ...x });
+  assert.equal(of({ branch: "feat/123-add-x", text: "see #9" }), "m #123");
+  assert.equal(of({ branch: "main", tab: "fix-45-crash" }), "m #45");
+  assert.equal(of({ short: "review #7" }), "m #7");
+  assert.equal(of({ text: "Opened https://github.com/o/other-repo/pull/30 today, closes #2." }), "other-repo #30");
+  // The report mentions other numbers: only a URL counts there.
+  assert.equal(of({ text: "Merged fix/8-thing, see #12." }), null);
+  assert.equal(of({ branch: "release-2026-12", text: "colour #123456, a#3, &#39; and step test-1" }), null);
+});
+
+test("groups by worktree, issue, topic", () => {
+  const r = [
+    { repo: "m", tree: "feat-1", branch: "feat/1-a", topic: "billing" },
+    { repo: "m", tree: null, branch: "main" },
+  ];
+  const keys = (by) => groups(r, by).map((g) => g.repo);
+  assert.deepEqual(keys("worktree"), ["m/feat-1", "m"]);
+  assert.deepEqual(keys("issue"), ["m #1", "no issue"]);
+  assert.deepEqual(keys("topic"), ["billing", "no topic"]);
+});
+
+test("viewsOf: built-ins, a prop replaces them, unknown sort and group fall back", () => {
+  const sorts = ["prio", "oldest"], groupings = ["repo", "none"];
+  const built = viewsOf(undefined, sorts, groupings, "repo");
+  assert.deepEqual(built.map((v) => v.name), ["all", "decide", "cleanup", "here"]);
+  assert.deepEqual(built[0], { name: "all", filter: "", sort: "prio", group: "repo" });
+  assert.equal(built[2].sort, "oldest");
+  const own = viewsOf([{ name: "x", filter: "p:1", sort: "triage", group: "nope" }, {}], sorts, groupings, "none");
+  assert.deepEqual(own, [{ name: "x", filter: "p:1", sort: "prio", group: "none" }, { name: "view 2", filter: "", sort: "prio", group: "none" }]);
+  // What the built-ins let through.
+  const rows = [
+    { address: "a", status: "blocked", prio: 1, since: NOW, spaceId: "s2" },
+    { address: "b", status: "idle", prio: 3, since: NOW - 2 * 86400_000, spaceId: "s2" },
+    { address: "c", status: "working", prio: 2, since: NOW, spaceId: "s1" },
+    { address: "d", status: "done", prio: null, since: NOW, spaceId: "s1" },
+  ];
+  const got = (name) => select(rows, built.find((v) => v.name === name).filter, { here: "s1", now: NOW }).map((r) => r.address).join("");
+  assert.deepEqual(["decide", "cleanup", "here"].map(got), ["a", "b", "d"]);
+});
+
+test("targetsOf: the marked rows among the shown, else the selected one", () => {
+  const shown = [{ address: "a" }, { address: "b" }, { address: "c" }];
+  const got = (marks, sel) => targetsOf(shown, new Set(marks), sel).map((r) => r.address).join("");
+  assert.equal(got([], shown[1]), "b");
+  assert.equal(got(["c", "a"], shown[1]), "ac");
+  assert.equal(got(["a", "hidden"], shown[1]), "a");
+  // Marks all hidden: nothing, never the selected row in their place.
+  assert.equal(got(["hidden"], shown[1]), "");
+  assert.equal(got([], undefined), "");
+});
+
+test("closeWarning says which sessions about to be closed are working or need you", () => {
+  const r = (...s) => s.map((status) => ({ status }));
+  assert.equal(closeWarning(r("idle", "done")), "");
+  assert.equal(closeWarning(r("working", "idle")), "1 working: closing ends that work.");
+  assert.equal(closeWarning(r("blocked", "working", "working")), "2 working, 1 needs you: closing ends that work.");
+  assert.deepEqual(["working", "blocked", "idle", "done"].map((status) => busy({ status })), [true, true, false, false]);
+});
+
+test("midCut keeps both ends within the budget", () => {
+  assert.equal(midCut("short", 10), "short");
+  assert.equal(midCut("~/github/herdr/herdr-mods/.worktrees/feat-31", 20), "~/github/h…s/feat-31");
+  assert.equal(midCut("abcdef", 5), "ab…ef");
+});
+
+test("tilde shortens any machine's home", () => {
+  assert.deepEqual(["/home/u/a", "/Users/u", "/root/x", "/srv/home/u", "/rooted", ""].map(tilde), ["~/a", "~", "~/x", "/srv/home/u", "/rooted", ""]);
+});
+
+test("pick: stable per value, hosts and repos land apart, a field's name sets it apart too", () => {
+  const palette = ["a", "b", "c", "d", "e"];
+  const of = (field, v) => pick(palette, `${field}:${v}`);
+  assert.equal(of("host", "asus-ascent"), of("host", "asus-ascent"));
+  assert.equal(new Set(["local", "lukasz-workstation", "asus-ascent"].map((v) => of("host", v))).size, 3);
+  const repos = ["ai-tax", "data_stack", "remonty-kalisz", "herdr-mods", "herdr", "my-phd", "second-brain", "thealy"];
+  assert.ok(new Set(repos.map((v) => of("repo", v))).size >= 4);
+  assert.ok(repos.some((v) => of("repo", v) !== of("space", v)));
+});
+
+test("mix blends two theme colours, else keeps the first", () => {
+  assert.equal(mix("#ff0000", "#00ff00"), "#808000");
+  assert.equal(mix("#ff0000ff", undefined), "#ff0000ff");
+});
+
+test("branchLabel names the worktree folder, once when it is the branch", () => {
+  assert.equal(branchLabel("main", null), "main");
+  assert.equal(branchLabel("feat/1-x", "feat-1-x"), "wt feat/1-x");
+  assert.equal(branchLabel("feat/1-x", "review"), "wt review · feat/1-x");
+  assert.equal(branchLabel(null, "review"), "wt review");
+  assert.equal(branchLabel(null, null), "");
+});
+
+const two = () => [{ address: "a", status: "idle" }, { address: "b", status: "idle" }];
+const asked = (rows = two(), at = 1000) => closeStep(null, "ask", rows, at).asking;
+
+test("closeStep: ask, then confirm closes what was asked about and is still there", () => {
+  const q = asked();
+  assert.deepEqual(q.addrs, ["a", "b"]);
+  const out = closeStep(q, "confirm", [...two().slice(1), { address: "new", status: "idle" }], 2000);
+  assert.deepEqual([out.asking, out.close.map((r) => r.address)], [null, ["b"]]);
+});
+
+test("closeStep: nothing to ask about or nothing left closes nothing", () => {
+  assert.deepEqual(closeStep(null, "ask", [], 0), { asking: null, close: [] });
+  assert.deepEqual(closeStep(asked(), "confirm", [], 2000), { asking: null, close: [] });
+  assert.deepEqual(closeStep(null, "confirm", two(), 2000), { asking: null, close: [] });
+});
+
+test("closeStep: cancel, expiry, and alt-x again is no answer", () => {
+  const q = asked();
+  assert.equal(closeStep(q, "cancel", [], 2000).asking, null);
+  assert.deepEqual(closeStep(q, "ask", two().slice(0, 1), 2000), { asking: q, close: [] });
+  assert.equal(closeStep(q, "expire", [], 1000 + ASK_MS).asking, q);
+  assert.equal(closeStep(q, "expire", [], 1001 + ASK_MS).asking, null);
+  assert.deepEqual(closeStep(q, "confirm", two(), 1001 + ASK_MS), { asking: null, close: [] });
+  // An expired question is asked anew.
+  assert.equal(closeStep(q, "ask", two(), 1001 + ASK_MS).asking.at, 1001 + ASK_MS);
+});
+
+test("closeStep: one that became busy since the list was shown is asked about again", () => {
+  const now = [{ address: "a", status: "working" }, { address: "b", status: "idle" }];
+  const again = closeStep(asked(), "confirm", now, 9000);
+  assert.deepEqual([again.close, [...again.asking.warned], again.asking.at], [[], ["a"], 9000]);
+  assert.equal(closeStep(again.asking, "confirm", now, 9500).close.length, 2);
+  // Busy already when asked: warned then, so one answer is enough.
+  assert.equal(closeStep(asked(now), "confirm", now, 2000).close.length, 2);
+});
+
+test("dueTopics: stayed on topic grouping, no row has one, not running, one try per 10 min", () => {
+  const due = (x) => dueTopics({ group: "topic", since: 1000, running: false, tried: 0, rows: [{}], ...x }, x.now ?? 1_000_000);
+  assert.ok(due({}));
+  assert.ok(!due({ group: "repo" }));
+  assert.ok(!due({ now: 2000, tried: -1e6 }) && due({ now: 2500, tried: -1e6 }));
+  assert.ok(!due({ running: true }));
+  assert.ok(!due({ rows: [{}, { topic: "billing" }] }));
+  assert.ok(!due({ tried: 500_000 }) && due({ tried: 400_000 }));
+});
+
+test("pooled: at most 8 at once, results in order", async () => {
+  let running = 0, most = 0;
+  const out = await pooled([...Array(30).keys()], async (i) => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 30 - i));
+    running--;
+    return i * 2;
+  });
+  assert.equal(most, 8);
+  assert.deepEqual(out, [...Array(30).keys()].map((i) => i * 2));
+});
+
+// hc answering get with the keep flag and kill with a code.
+const fake = (keep, code) => {
+  const calls = [];
+  const hc = async ([cmd, ...args]) => {
+    calls.push([cmd, ...args].join(" "));
+    if (cmd === "get") return { code: 0, stdout: JSON.stringify({ keep }) };
+    return { code: cmd === "kill" ? code : 0, stdout: "", stderr: cmd === "kill" && code ? "machine away\n" : "" };
+  };
+  return { hc, calls };
+};
+
+test("endSession: keep off, then kill; a failed kill puts keep back", async () => {
+  const ok = fake(true, 0);
+  assert.equal(await endSession(ok.hc, "t1"), "");
+  assert.deepEqual(ok.calls, ["get t1 --json", "keep t1 --off", "kill t1"]);
+  const kept = fake(true, 1);
+  assert.equal(await endSession(kept.hc, "t1"), "machine away");
+  assert.equal(kept.calls.at(-1), "keep t1");
+  // One that was not kept is left that way.
+  const plain = fake(false, 1);
+  await endSession(plain.hc, "t1");
+  assert.equal(plain.calls.at(-1), "kill t1");
+  assert.equal(await endSession(async () => { throw new Error("gone"); }, "t1"), "Error: gone");
+  // An answer to get that is not JSON leaves keep unknown; the session still ends.
+  assert.equal(await endSession(async () => ({ code: 0, stdout: "" }), "t1"), "");
+});
+
+test("words with digits match only as written", () => {
+  const r = { text: "Release 2025 of api-v12, see ticket 4711a." };
+  for (const f of ["2025", "v12", "4711a", "relaese"]) assert.ok(matches(r, f), f);
+  for (const f of ["2026", "v13", "4711b", "api-v13"]) assert.ok(!matches(r, f), f);
 });
