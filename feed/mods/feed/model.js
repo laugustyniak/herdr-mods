@@ -36,12 +36,17 @@ export function lastAssistantText(tail) {
   return "";
 }
 
+// OpenCode's token count as it ends a status bar: at the line's start, after a column gap or a "·",
+// with at most the cache share and the key hint behind it. A sentence with numbers is not one.
+const TOKENS = /(?:^|\s{2,}|·\s*)\d+(?:\.\d+)?[KM] \((\d{1,3})%\)(?:\s*·\s*[\d.]+% cache)?(?:\s{2,}ctrl\+p commands)?$/;
+
 // Status bars of agents' screens (Claude Code, OpenCode): model and speed, context, cache and cost.
 const BARS = [
   /^[^\p{L}]*Build( auto)? · .*(Claude|GPT|Gemini|tok\/s)/u,
-  /\d(\.\d+)? tok\/s\W*$/,
-  /\d[KM] \(\d+%\)|% cache$/,
-  /ctrl\+p commands/,
+  /·\s*\d+(\.\d+)? tok\/s\W*$/,
+  TOKENS,
+  /·\s*[\d.]+% cache$/,
+  /(^|\s{2,}|·\s*)ctrl\+p commands$/,
   /[✓○]\s+Server\s+[✓○]\s+UI\b/,
   /\bctx [\d ]+\/ [\d ]+ tok\b|\bctx ~?[\d ]+…/,
   /^S \d+(·\d+h)?\s+A \d+\s+M \d+/,

@@ -752,3 +752,11 @@ test("sections: a session that starts working stays visible while it is the chos
   const shut = new Map([["none:working", true]]);
   assert.ok(shownOf(listItems(sections(rows, "none", { folds: shut, selected: "b" }))).includes("b"));
 });
+
+const PROSE = ["Processed 4M (92%) of the rows. Should I continue?", "Deduplicated 12K (30%) entries, merge it?", "Throughput is now 85 tok/s."];
+
+test("screenText keeps prose with token counts, percentages and speeds", () => {
+  for (const line of [...PROSE, "The hit rate is 99% cache", "Type ctrl+p commands to open the list."]) assert.equal(screenText(line), line);
+  for (const bar of ["32.3s · 229.3 tok/s", "339.6K (79%)  ctrl+p commands", "339.6K (79%) · 99.8% cache"])
+    assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+});
