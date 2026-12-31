@@ -552,3 +552,8 @@ test("rowHeight counts the report up to 3 lines, the note and the reason", () =>
   assert.equal(h({ reason: "why" }) - h({}), 5 + 19);
   assert.equal(h({ note: "y".repeat(per * 2) }) - h({}), 5 + 2 * 20);
 });
+
+test("rowHeight in compact density: one report line", () => {
+  const per = charsPerLine(486), long = { text: "x".repeat(per * 10) };
+  assert.equal(rowHeight(long, per) - rowHeight(long, per, 1), 2 * 19.5);
+});

@@ -9,6 +9,7 @@
     "alt-s": "feed.here",
     "alt-w": "feed.working",
     "alt-v": "feed.view",
+    "alt-c": "feed.density",
     "alt-m": "feed.mark",
     "alt-a": "feed.mark-all",
     "alt-u": "feed.unmark",

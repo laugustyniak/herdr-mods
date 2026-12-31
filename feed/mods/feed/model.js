@@ -195,9 +195,9 @@ export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.
 
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
 // is (39), the report, then the note and the reason where shown, 5 px between each.
-export function rowHeight({ text = "", note = "", reason = "" }, perLine) {
+export function rowHeight({ text = "", note = "", reason = "" }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + lines(text, REPORT_LINES) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0);
+  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0);
 }
 
 export function ago(ms, now) {

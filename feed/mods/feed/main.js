@@ -98,6 +98,7 @@ export default class Feed extends View {
     // The view last applied; alt-v goes on from it.
     this.view = this.views.findIndex((v) => this.inView(v));
     this.width = 800;
+    this.compact = localStorage.getItem("density") === "compact";
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
     this.repos = repos;
@@ -251,6 +252,10 @@ export default class Feed extends View {
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
     else if (c === "sort") this.by = next(this.sorts, this.by);
+    else if (c === "density") {
+      this.compact = !this.compact;
+      localStorage.setItem("density", this.compact ? "compact" : "comfortable");
+    }
     else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
       const addrs = targets.map((r) => r.address);
@@ -588,9 +593,14 @@ export default class Feed extends View {
     return this.width / (Number(settings()?.zoom) || 1);
   }
 
+  reportLines() {
+    return this.compact ? 1 : REPORT_LINES;
+  }
+
   // About how tall a card is, for the window the list shows.
   height(r) {
-    return rowHeight(this.page ? r : { text: r.text }, charsPerLine(this.wide())) + GAP;
+    const shown = this.page && !this.compact ? r : { text: r.text, note: this.page ? r.note : "" };
+    return rowHeight(shown, charsPerLine(this.wide()), this.reportLines()) + GAP;
   }
 
   // Where a session is: status, host, repo, space/tab, then branch (and worktree) and folder. Each
@@ -626,7 +636,7 @@ export default class Feed extends View {
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     const surface = on ? o.selected : o.card;
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
-    const report = clipStart(r.text, charsPerLine(this.wide()) * REPORT_LINES - 8);
+    const report = clipStart(r.text, charsPerLine(this.wide()) * this.reportLines() - 8);
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
@@ -663,10 +673,10 @@ export default class Feed extends View {
               .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
       .child(this.where(o, r))
-      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * REPORT_LINES).overflow_hidden().text_color(o.muted)
+      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * this.reportLines()).overflow_hidden().text_color(o.muted)
         .when(!report, (el) => el.italic()).child(report || "…"))
       .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
-      .when(this.page && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
+      .when(this.page && !this.compact && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
   }
 
   render() {
@@ -746,8 +756,8 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
