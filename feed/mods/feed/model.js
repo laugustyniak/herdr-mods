@@ -777,6 +777,8 @@ export function flowStep(follow, agents, shown, { now, busy = false } = {}) {
   const a = agents.find((x) => x.address === follow.address);
   if (!a) return { stop: "gone" };
   if (follow.was === "working") return { stop: "working" };
+  // One turn is watched: once it ended (or its jump was called off), a later one isn't a reply.
+  if (follow.over || (follow.worked && a.status !== "working")) return { stop: "over" };
   // agent.focus is applied after go() returns: a look right after opening finds the keyboard still elsewhere.
   if (!a.focused) return now - follow.at < 1000 ? null : { stop: "switched" };
   if (now - follow.at > FLOW_WINDOW_MS) return { stop: "late" };
@@ -829,6 +831,16 @@ export function userSentSince(tail, at) {
     return Boolean(text.trim()) && !/^\s*<hc[\s>]/.test(text) && Date.parse(o.timestamp) > at;
   });
 }
+
+// After when the user's message has to be written: the follow, and the working spell on now (since:
+// when the agent's state last changed; the host's hook may run a little after the message is written).
+// A turn too short to be seen leaves the watch on, so its message must not count for a later one.
+const SPELL_SLACK_MS = 10000;
+export const proofFrom = (followAt, since) => Math.max(followAt, (since ?? 0) - SPELL_SLACK_MS);
+
+// inputDraft of a screen that took `took` ms to read; a slow one misses what was typed meanwhile.
+export const DRAFT_FRESH_MS = 300;
+export const draftOf = (screen, took) => (took > DRAFT_FRESH_MS ? null : inputDraft(screen));
 
 // Whether Claude Code's input box, "❯ …" between two rules on its screen, holds unsent text (a greyed
 // suggestion reads as text too). Null when there is no whole box to look at.

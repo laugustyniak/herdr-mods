@@ -26,7 +26,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, inputDraft, prioLook, cardBorder } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -468,21 +468,24 @@ export default class Feed extends View {
   // after a breath.
   flowTick(cx) {
     const follow = this.follow;
-    if (!this.flow || !follow || this.closed || this.pending || this.proving) return;
+    if (!this.flow || !follow || this.closed || this.pending) return;
     const f = focused();
     const live = agents().map((a) => ({ ...a, focused: holds(f, a.address) }));
     const step = flowStep(follow, live, this.shown ?? [], { now: Date.now(), busy: Boolean(this.field || this.asking || this.noting) });
-    if (!step) return;
-    if (step.stop) {
+    if (step?.stop) {
       // Otherwise it stays the open session, for alt-d / alt-p.
       if (step.stop === "switched" || step.stop === "gone") this.follow = null;
-      return;
+      // Latched: working again later is another turn.
+      if (step.stop === "over") follow.over = true;
     }
+    if (live.find((a) => a.address === follow.address)?.status === "working") follow.worked = true;
+    // The turn is watched while a proof is on its way too.
+    if (!step || step.stop || this.proving) return;
     this.proving = true;
     cx.spawn(async (cx) => {
       try {
         const sent = await this.within(cx, this.sentSince(follow.address, follow.at));
-        if (sent && this.follow === follow && !this.closed) this.advance(cx, follow.address);
+        if (sent && this.follow === follow && !follow.over && !this.closed) this.advance(cx, follow.address);
       } finally {
         this.proving = false;
       }
@@ -495,7 +498,8 @@ export default class Feed extends View {
     const app = agents().find((a) => a.address === address)?.app ?? got?.status?.app;
     if (!got || app !== "claude-code") return false;
     const read = await this.transcript(got, machineOf(address), "");
-    return userSentSince(read?.tail, at);
+    const since = agents().find((a) => a.address === address)?.since;
+    return userSentSince(read?.tail, proofFrom(at, since));
   }
 
   advance(cx, from) {
@@ -503,17 +507,20 @@ export default class Feed extends View {
     this.stopJump();
     const jump = (this.pending = {});
     jump.timer = cx.timer.after(1500, (cx) => cx.spawn(async (cx) => {
+      const asked = Date.now();
       const screen = await this.within(cx, hc(["read", from]));
       // Cancelling the timer doesn't stop what is already past it.
       if (this.pending !== jump || this.closed) return;
       this.pending = null;
       // Nothing is awaited between this look and the jump. userSentSince: proven before the breath.
-      const draft = screen && screen.code === 0 ? inputDraft(screen.stdout) : null;
+      const draft = screen && screen.code === 0 ? draftOf(screen.stdout, Date.now() - asked) : null;
       if (!this.blocked(from, { userSentSince: true, draft })) this.jump(from, cx);
     }));
   }
 
   stopJump() {
+    // A proof on its way must not lead to a jump either.
+    if (this.proving && this.follow) this.follow.over = true;
     this.pending?.timer.cancel();
     this.pending = null;
   }

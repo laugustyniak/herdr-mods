@@ -218,7 +218,11 @@ remembered in localStorage like density.
 - It doesn't move when the keyboard is in another terminal or in one of Feed's fields, the window
   isn't active, a close waits for its answer or a note is being written, the session stopped working,
   or its input box holds unsent text (`hc read`, the `❯` box; no box found counts as unsent text, and
-  so does a greyed suggestion in it). Any Feed key, filter change or opened tile cancels a waiting jump.
+  so does a greyed suggestion in it, and so does a screen read slower than 300 ms). Any Feed key,
+  filter change or opened tile cancels a waiting jump, or one whose transcript is still being read.
+- One turn is watched: once the followed session was seen working and stops, or its jump is called
+  off, nothing later counts (a permission prompt ends the turn too). The message must also be no
+  older than 10 s before the working spell on now (`proofFrom`), for turns too short to be seen.
 - `alt-d` / `alt-p` on the followed session move on at once, past every row they settled.
 - Once a reply has started the 1.5 s wait, the session is no longer followed: if the jump is then
   held back or cancelled, a second message or `alt-d` / `alt-p` won't move on until it is opened from

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -982,4 +982,33 @@ test("cardBorder: selection and marks are thicker than a priority, unrated stays
   assert.deepEqual(cardBorder({ ...c, on: false, marked: true }), { width: 2, color: c.half });
   assert.deepEqual(cardBorder({ ...c, on: false, marked: false }), { width: 1, color: c.edge });
   assert.deepEqual(cardBorder({ ...c, edge: undefined, on: false, marked: false }), { width: 1, color: c.surface });
+});
+
+test("draftOf: a screen that took too long to arrive says nothing about the input box", () => {
+  const empty = "────\n❯ \n────";
+  assert.equal(draftOf(empty, 20), false);
+  // Keys typed while it was on its way aren't on it.
+  assert.equal(draftOf(empty, 8000), null);
+  assert.equal(draftOf(empty, 301), null);
+});
+
+test("flowStep: the watch for a reply ends with the first working turn", () => {
+  const shown = [{ address: "b", status: "idle" }];
+  const follow = { address: "a", was: "idle", at: 1000, worked: true };
+  const live = (status) => [{ address: "a", status, focused: true }];
+  assert.deepEqual(flowStep(follow, live("done"), shown, { now: 9000 }), { stop: "over" });
+  // Latched: a later self-wake finds it over, so does a cancelled proof.
+  assert.deepEqual(flowStep({ ...follow, worked: false, over: true }, live("working"), shown, { now: 60000 }), { stop: "over" });
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 9000 }), { go: "b" });
+});
+
+test("proofFrom: the message must belong to the working spell on now", () => {
+  const at = Date.parse("2026-12-31T10:00:00.000Z");
+  const sent = JSON.stringify({ type: "user", origin: { kind: "human" }, timestamp: "2026-12-31T10:00:05.000Z", message: { content: "go" } });
+  // The reply's own turn: working since about the moment it was sent.
+  assert.equal(userSentSince(sent, proofFrom(at, at + 5400)), true);
+  // A turn too short to be seen, then a background task wakes the agent minutes later.
+  assert.equal(userSentSince(sent, proofFrom(at, at + 180000)), false);
+  // No time from the host: from when it was opened.
+  assert.equal(proofFrom(at, null), at);
 });
