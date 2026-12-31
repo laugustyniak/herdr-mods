@@ -61,6 +61,13 @@ export function repoOf(commonDir, cwd = "") {
   return base(cwd) || "?";
 }
 
+// `git rev-parse --path-format=absolute --git-common-dir --git-dir --show-toplevel` -> the repo, and
+// the folder of the linked worktree (its git dir is not the common one), null in the main checkout.
+export function placeOf(out, cwd = "") {
+  const [common = "", own = "", top = ""] = String(out ?? "").split("\n").map((l) => l.trim());
+  return { repo: repoOf(common, cwd), tree: top && own !== common ? repoOf("", top) : null };
+}
+
 export function ago(ms, now) {
   if (!ms) return "";
   const m = Math.floor((now - ms) / 60000);
@@ -124,7 +131,25 @@ export function tierOf(v) {
   return n >= 1 && n <= 9 && String(v ?? "").trim() !== "" ? n : null;
 }
 
+const TYPES = "(?:feat|fix|chore|docs|refactor|test)";
+
+// The first issue or PR a row refers to, as "repo #n": a GitHub URL (its repo), "#n", or a branch
+// name like feat/12-x, looked for in the branch, tab, short name and report. Null without one.
+export function issueOf(r) {
+  for (const [field, sep] of [["branch", "[/-]"], ["tab", "[/-]"], ["short", "[/-]"], ["text", "/"]]) {
+    const s = String(r[field] ?? "");
+    const url = /github\.com\/[^/\s]+\/([\w.-]+)\/(?:issues|pull)\/(\d+)/.exec(s);
+    if (url) return `${url[1]} #${url[2]}`;
+    const n = /(?<![\w&#])#(\d{1,5})(?![\w-])/.exec(s)?.[1] ?? new RegExp(`(?<![\\w-])${TYPES}${sep}(\\d{1,5})(?!\\w)`).exec(s)?.[1];
+    if (n) return `${r.repo} #${n}`;
+  }
+  return null;
+}
+
 const GROUP = {
+  worktree: (r) => (r.tree ? `${r.repo}/${r.tree}` : r.repo),
+  issue: (r) => issueOf(r) ?? "no issue",
+  topic: (r) => r.topic || "no topic",
   repo: (r) => r.repo,
   space: (r) => r.space,
   priority: (r) => (r.prio == null ? "unrated" : `P${r.prio}`),
@@ -133,7 +158,7 @@ const GROUP = {
 };
 
 // Rows already in order -> [{ repo, rows }], `repo` being the group's heading whatever it groups by.
-// Repos and spaces are ordered by their best (first) row, priorities and statuses by their own rank.
+// Priorities and statuses are ordered by their own rank, the other groups by their best (first) row.
 export function groups(rows, by = "repo") {
   const ranked = by === "priority" ? order(rows, "prio") : by === "status" ? order(rows, "status") : rows;
   const m = new Map(ranked.map((r) => [GROUP[by](r), []]));

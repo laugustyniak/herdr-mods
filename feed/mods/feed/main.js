@@ -1,7 +1,8 @@
 // A quiet list of every agent, to pick which one to work on next: what it last
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
-// tab cycles the grouping (alt-g on the page), ctrl-s the sort, alt-1..4 rate it. Chips under the
+// tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
+// priority, status, none; topic runs prop topics, default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working.
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
@@ -18,7 +19,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -30,7 +31,7 @@ const MONO = "JetBrains Mono";
 // What ctrl-s and tab / alt-g cycle through, and the chips: [token in the filter box, label].
 const PAGE_SORTS = ["triage", "prio", "recent", "oldest", "status"];
 const SORT_NAME = { triage: "triage", prio: "priority", recent: "newest", oldest: "oldest", status: "status" };
-const GROUPS = ["repo", "space", "priority", "status", "none"];
+const GROUPS = ["repo", "space", "worktree", "issue", "topic", "priority", "status", "none"];
 const CHIPS = [["s:.", "here"], ["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"], ["-working", "−work"], ["age:>1d", ">1d"]];
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
@@ -44,6 +45,9 @@ let current = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
+// The topics command: one run at a time, not again once it has succeeded.
+let tagging = false;
+let tagged = false;
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
@@ -150,6 +154,24 @@ export default class Feed extends View {
     this.first = 0;
   }
 
+  setGroup(group) {
+    this.group = group;
+    if (group === "topic" && !this.rows().some((r) => r.topic)) this.tagTopics();
+  }
+
+  // Writes the `topic` labels (prop topics, else herdr-prio --topics), in the background.
+  async tagTopics() {
+    if (tagging || tagged) return;
+    tagging = true;
+    notify({ title: "Topics", body: "Tagging sessions...", timeout: 3000 });
+    const r = await exec("zsh", ["-lc", props()?.topics || `${PRIO} --topics`], { timeout: 600000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+    tagging = false;
+    tagged = r.code === 0;
+    if (!tagged) return notify({ title: "Topics failed", body: r.stderr.trim().slice(-300), level: "error" });
+    // Labels of loaded rows are read again by the next round.
+    if (current && !current.closed) current.poll(current.cx);
+  }
+
   // A chip or its key: its token goes into the filter box or out of it.
   chip(token) {
     if (this.noting) this.endNote();
@@ -163,7 +185,7 @@ export default class Feed extends View {
     const sel = this.chosen();
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
-    else if (c === "group" || c === "cycle-group") this.group = next(GROUPS, this.group);
+    else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
     else if (c === "done" && this.page && sel) this.mark(sel, `triage.done=${dayISO(Date.now())}`);
@@ -284,10 +306,11 @@ export default class Feed extends View {
   async findRepo(machine, cwd) {
     const key = `${machine ?? ""}|${cwd}`;
     if (!cwd || this.repos.has(key)) return false;
-    const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 }).catch(() => null);
+    const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--show-toplevel"], { on: machine, timeout: 10000 }).catch(() => null);
     // A failed lookup (machine away, timeout) is asked again next round; not being git is an answer.
     if (!r) return false;
-    this.repos.set(key, r.code === 0 ? repoOf(r.stdout, cwd) : repoOf("", cwd));
+    // Not git prints nothing, so the folder is named by itself.
+    this.repos.set(key, placeOf(r.stdout, cwd));
     return true;
   }
 
@@ -301,6 +324,7 @@ export default class Feed extends View {
       const t = terms.get(a.address);
       const p = where.get(a.pane);
       const cwd = p?.cwd ?? "";
+      const place = repos.get(`${machineOf(a.address) ?? ""}|${cwd}`) ?? (cwd ? placeOf("", cwd) : null);
       said.set(a.address, {
         ...s,
         prio: prioOf(t),
@@ -313,7 +337,8 @@ export default class Feed extends View {
         note: t?.labels?.["triage.note"] ?? "",
         since: s.since || t?.status_ms || 0,
         branch: p?.branch ?? null,
-        repo: s.repo ?? (cwd ? repos.get(`${machineOf(a.address) ?? ""}|${cwd}`) ?? repoOf("", cwd) : null),
+        repo: s.repo ?? place?.repo ?? null,
+        tree: s.tree ?? place?.tree ?? null,
       });
     }
   }
@@ -381,9 +406,11 @@ export default class Feed extends View {
     if (!text) [text, from] = [screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout), "screen"];
     // Everything the list shows is worked out here, so drawing it is only formatting.
     const found = await this.findRepo(machine, cwd);
+    const place = this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? placeOf("", cwd) : null);
     const next = {
       text: text && !clipped ? clipSentences(text, SENTENCES, MAX_CHARS) : text, key, from, since: got.status_ms, cwd, machine,
-      repo: this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? repoOf("", cwd) : null),
+      repo: place?.repo ?? null,
+      tree: place?.tree ?? null,
       loaded: true,
       branch: where.get(a.pane)?.branch ?? null,
       prio: prioOf(got),
@@ -397,7 +424,7 @@ export default class Feed extends View {
       note: got.labels?.["triage.note"] ?? "",
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "repo", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "repo", "tree", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -412,6 +439,7 @@ export default class Feed extends View {
         // The herdr-prio short name; for a tab nobody named ("3"), the session's own title.
         name: s.short || (/^\d*$/.test(a.tab_name ?? "") ? (s.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "") : a.tab_name) || a.tab_name,
         repo: s.repo ?? a.space_name,
+        tree: s.tree ?? null,
         branch: s.branch ?? null,
         text: s.text ?? "",
         since: s.since ?? 0,

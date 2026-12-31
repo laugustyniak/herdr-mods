@@ -39,9 +39,16 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
   oldest reply (unknown last), status (needs you, done, idle, working); ties
   newest first. The page starts with, and also cycles through, triage.
-- `tab` (popup) or `alt-g` cycles the grouping: repo, space, priority, status,
-  none. Repo and space groups are ordered by their best row, priority and
-  status groups by rank. The popup starts by repo, the page with none.
+- `tab` (popup) or `alt-g` cycles the grouping: repo, space, worktree, issue,
+  topic, priority, status, none. Priority and status groups are ordered by rank,
+  the others by their best row. The popup starts by repo, the page with none.
+- Worktree groups are `repo/<folder>` for a linked worktree, the repo for the
+  main checkout. Issue groups are `repo #n` from the first GitHub issue/PR URL,
+  `#n` or `feat/12-x`-like name in the branch, tab, short name, then the agent's
+  text (`issueOf`); else "no issue". Topic groups are the `topic` label, else
+  "no topic"; choosing them while no row has a topic runs prop `topics` (shell
+  command, `zsh -lc`, default `herdr-prio --topics`, which writes
+  `topic=<name>`), one at a time, not again after it succeeded.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
   the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.
@@ -51,8 +58,10 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   Then the last 3 sentences, markdown stripped, at most 320 characters (the end
   is kept).
 - Repo name: parent folder of `git rev-parse --path-format=absolute
-  --git-common-dir`, so `.worktrees/<branch>` groups with its repo; a folder
-  that is not git is named by its own folder. Asked once per folder.
+  --git-common-dir --git-dir --show-toplevel`'s first line, so `.worktrees/<branch>`
+  groups with its repo; a folder that is not git is named by its own folder. A
+  git dir other than the common one means a linked worktree, named by its
+  toplevel folder. Asked once per folder.
 - Polling runs only while the popup is open: every 5 s, 8 agents at a time,
   drawing what is cached first and again when something changed.
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -224,4 +224,32 @@ test("chipCounts: each chip alone in its kind, under the other filters", () => {
   // p:1 on: the other priority chips still count their own rows, the rest count within P1.
   assert.deepEqual(count("p:1", "s2"), [0, 1, 1, 1, 0, 0]);
   assert.deepEqual(count("-working parser", "s2"), [1, 0, 1, 0, 1, 0]);
+});
+
+test("placeOf: repo of the git dirs, and the folder of a linked worktree only", () => {
+  const main = "/h/r/.git\n/h/r/.git\n/h/r\n";
+  assert.deepEqual(placeOf(main, "/h/r/sub"), { repo: "r", tree: null });
+  assert.deepEqual(placeOf("/h/r/.git\n/h/r/.git/worktrees/feat-1\n/h/r/.worktrees/feat-1\n", "/h/r/.worktrees/feat-1"), { repo: "r", tree: "feat-1" });
+  assert.deepEqual(placeOf("", "/h/notes"), { repo: "notes", tree: null });
+});
+
+test("issueOf takes the first ref from branch, tab, short, text", () => {
+  const of = (x) => issueOf({ repo: "m", ...x });
+  assert.equal(of({ branch: "feat/123-add-x", text: "see #9" }), "m #123");
+  assert.equal(of({ branch: "main", tab: "fix-45-crash" }), "m #45");
+  assert.equal(of({ short: "review #7" }), "m #7");
+  assert.equal(of({ text: "Opened https://github.com/o/other-repo/pull/30 today, closes #2." }), "other-repo #30");
+  assert.equal(of({ text: "Merged fix/8-thing." }), "m #8");
+  assert.equal(of({ branch: "release-2026-12", text: "colour #123456, a#3, &#39; and step test-1" }), null);
+});
+
+test("groups by worktree, issue, topic", () => {
+  const r = [
+    { repo: "m", tree: "feat-1", branch: "feat/1-a", topic: "billing" },
+    { repo: "m", tree: null, branch: "main" },
+  ];
+  const keys = (by) => groups(r, by).map((g) => g.repo);
+  assert.deepEqual(keys("worktree"), ["m/feat-1", "m"]);
+  assert.deepEqual(keys("issue"), ["m #1", "no issue"]);
+  assert.deepEqual(keys("topic"), ["billing", "no topic"]);
 });
