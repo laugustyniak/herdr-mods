@@ -86,7 +86,7 @@ export function pick(palette, value) {
   return palette[((h ^ (h >>> 16)) >>> 0) % palette.length];
 }
 
-// Halfway between two "#rrggbb" colours: hues a theme has no slot for (orange, violet).
+// Halfway between two "#rrggbb" colours: a hue a theme has no slot for (orange).
 export function mix(a, b) {
   const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
   const [x, y] = [rgb(a), rgb(b)];

@@ -589,7 +589,7 @@ export default class Feed extends View {
       .child(
         h_flex().gap(8).items_center()
           .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(tint("repo", r.repo)).child(branch)))
-          .child(div().min_w(0).truncate().text_color(o.dim).child(dir)),
+          .child(div().min_w(0).truncate().text_color(tint("repo", r.repo)).child(dir)),
       );
   }
 
@@ -641,7 +641,7 @@ export default class Feed extends View {
     const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
       // Five hues apart from each other, for where a session runs.
-      places: [t.ansi2, t.ansi5, t.ansi6, mix(t.ansi1, t.ansi3), mix(t.ansi4, t.ansi5)] };
+      places: [t.ansi2, t.ansi5, t.ansi6, mix(t.ansi1, t.ansi3), t.foreground] };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;
