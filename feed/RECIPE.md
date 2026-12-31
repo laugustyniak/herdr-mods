@@ -15,7 +15,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   sort, the grouping and the active filters.
 - One row per agent: a colored dot and status word (needs you, working, done,
   idle), the short name (`short` label, else tab name), the time since its last
-  reply ("4m ago") and a colored P1-P4 pill. Below: repo, branch (mono) and
+  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below: repo, branch (mono) and
   space name, muted. Below that: the last 3 sentences the agent wrote, muted.
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
@@ -29,7 +29,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
-  and `p:-` (unrated), `st:blocked,idle,done` (`blocked` is "needs you"),
+  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `st:blocked,idle,done` (`blocked` is "needs you"),
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.

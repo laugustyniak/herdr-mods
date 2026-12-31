@@ -2,7 +2,7 @@
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
 // tab cycles the grouping (alt-g on the page), ctrl-s the sort, alt-1..4 rate it. Chips under the
-// filter box add or remove its tokens (s: p: st: -status age:); alt-s the current space, alt-w no working.
+// filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working.
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
@@ -18,7 +18,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -306,6 +306,7 @@ export default class Feed extends View {
         prio: prioOf(t),
         short: t?.labels?.short ?? "",
         topic: t?.labels?.topic ?? "",
+        tier: tierOf(t?.labels?.tier),
         reason: t?.labels?.["prio.reason"] ?? "",
         done: t?.labels?.["triage.done"] ?? "",
         snooze: t?.labels?.["triage.snooze"] ?? "",
@@ -389,13 +390,14 @@ export default class Feed extends View {
       short: got.labels?.short ?? "",
       title: got.title ?? "",
       topic: got.labels?.topic ?? "",
+      tier: tierOf(got.labels?.tier),
       reason: got.labels?.["prio.reason"] ?? "",
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "branch", "repo", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "repo", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -416,6 +418,7 @@ export default class Feed extends View {
         prio: s.prio ?? null,
         short: s.short ?? "",
         topic: s.topic ?? "",
+        tier: s.tier ?? null,
         reason: s.reason ?? "",
         done: s.done ?? "",
         snooze: s.snooze ?? "",
@@ -457,6 +460,7 @@ export default class Feed extends View {
           .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.name))
           .child(div().flex_1())
           .child(div().flex_none().text_size(12).text_color(o.dim).child(ago(r.since, now)))
+          .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           .when(r.prio != null, (el) =>
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
               .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
@@ -519,6 +523,7 @@ export default class Feed extends View {
     const active = [
       q.spaces.length && `s:${q.spaces.join(",")}`,
       q.prio.length && `p:${q.prio.join(",")}`,
+      q.tier.length && `t:${q.tier.join(",")}`,
       q.status.length && `st:${q.status.join(",")}`,
       ...q.not.map((x) => `-${x}`),
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],

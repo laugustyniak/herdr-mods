@@ -118,6 +118,12 @@ export function focusHit(r, words) {
   return words.some((w) => hay.includes(w));
 }
 
+// A tier label ("1", "T1", 1) as 1..9, else null (as in deck).
+export function tierOf(v) {
+  const n = Number(String(v ?? "").replace(/^T/i, ""));
+  return n >= 1 && n <= 9 && String(v ?? "").trim() !== "" ? n : null;
+}
+
 const GROUP = {
   repo: (r) => r.repo,
   space: (r) => r.space,
@@ -186,17 +192,18 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
-// The filter box's text -> the tokens (s: p: st: -status age:) and the free text left over.
+// The filter box's text -> the tokens (s: p: t: st: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], status: [], not: [], age: 0 };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0 };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, key, value] = /^(s|p|st|age):(.*)$/.exec(w) ?? [];
+    const [, key, value] = /^(s|p|t|st|age):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
     if (key === "s") q.spaces.push(...values);
     else if (key === "p") q.prio.push(...values.filter((v) => /^[1-4-]$/.test(v)));
+    else if (key === "t") q.tier.push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
@@ -218,6 +225,7 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
   return rows.filter((r) =>
     (!q.spaces.length || q.spaces.some((s) => inSpace(r, s))) &&
     (!q.prio.length || q.prio.includes(String(r.prio ?? "-"))) &&
+    (!q.tier.length || q.tier.includes(String(r.tier ?? "-"))) &&
     (!q.status.length || q.status.includes(r.status)) &&
     !q.not.includes(r.status) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&

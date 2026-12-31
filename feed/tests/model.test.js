@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -205,4 +205,15 @@ test("matches tolerates typos by word length, every word has to match", () => {
   // Under four letters there is no tolerance; over it one typo, over seven two.
   for (const f of ["wrk", "hxdx", "migarcja zzz", "mxgxxcja"]) assert.ok(!matches(r, f), f);
   assert.ok(matches({ text: "deployment" }, "depolymnet"));
+});
+
+test("tier: label forms, t: token, t:- for none, half typed ignored", () => {
+  assert.deepEqual(["1", 1, "T2", "t3", "", null, "x", "0"].map(tierOf), [1, 1, 2, 3, null, null, null, null]);
+  const r = [{ address: "a", tier: 1 }, { address: "b", tier: 2 }, { address: "c", tier: null }, { address: "d", tier: 3 }];
+  const got = (f) => select(r, f).map((x) => x.address).join("");
+  assert.equal(got("t:1,2"), "ab");
+  assert.equal(got("t:T1"), "a");
+  assert.equal(got("t:-"), "c");
+  assert.equal(got("t:"), "abcd");
+  assert.deepEqual(parseQuery("t:1 x").text, "x");
 });
