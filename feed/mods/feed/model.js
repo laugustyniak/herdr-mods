@@ -337,6 +337,23 @@ export function foldKey(folds, list, by, chosen) {
   return out;
 }
 
+export const HIGHLIGHT_MS = 3000;
+
+// Records each agent's status in `seen` (address -> { status, at }); true when one changed since
+// last looked. The first sight of an agent is no change.
+export function noteStatus(seen, agents, now) {
+  let any = false;
+  for (const { address, status } of agents) {
+    const was = seen.get(address);
+    if (was?.status === status) continue;
+    seen.set(address, { status, at: was ? now : 0 });
+    any ||= Boolean(was);
+  }
+  return any;
+}
+
+export const justChanged = (seen, address, now) => now - (seen.get(address)?.at || -Infinity) < HIGHLIGHT_MS;
+
 // The list as drawn: each named group's heading, then its rows.
 export function listItems(groups) {
   return groups.flatMap((group) => [

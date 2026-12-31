@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -616,4 +616,15 @@ test("rowHeight makes room for the context bar", () => {
   const per = charsPerLine(486);
   assert.equal(rowHeight({ text: "x", ctx: 0 }, per) - rowHeight({ text: "x" }, per), 7);
   assert.equal(rowHeight({ text: "x", ctx: null }, per), rowHeight({ text: "x" }, per));
+});
+
+test("noteStatus marks a change of status, not the first sight of a session", () => {
+  const seen = new Map(), at = (status, now) => noteStatus(seen, [{ address: "a", status }], now);
+  assert.equal(at("working", 1000), false);
+  assert.ok(!justChanged(seen, "a", 1000));
+  assert.equal(at("done", 5000), true);
+  assert.equal(at("done", 6000), false);
+  assert.ok(justChanged(seen, "a", 5000 + HIGHLIGHT_MS - 1));
+  assert.ok(!justChanged(seen, "a", 5000 + HIGHLIGHT_MS));
+  assert.ok(!justChanged(seen, "b", 0));
 });

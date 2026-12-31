@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, contextOf, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -92,6 +92,7 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
+    this.seen = new Map();
     const p = props() ?? {};
     this.page = p.mode === "page";
     this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
@@ -414,6 +415,7 @@ export default class Feed extends View {
     this.closed = true;
     if (current === this) current = null;
     for (const t of this.tasks) t.cancel();
+    this.flash?.cancel();
   }
 
   dismiss(why = "key") {
@@ -488,6 +490,11 @@ export default class Feed extends View {
         const where = new Map(panes().map((p) => [p.pane, p]));
         let list = agents();
         this.seed(list, where);
+        // A status that just changed lights its name; one timer draws it out again.
+        if (noteStatus(this.seen, list, Date.now())) {
+          this.flash?.cancel();
+          this.flash = cx.timer.after(HIGHLIGHT_MS, (cx) => cx.notify());
+        }
         cx.notify();
         // The rows in view (around the chosen one) first.
         const near = new Set((this.shown ?? []).slice(Math.max(0, this.at - 4), this.at + 12).map((r) => r.address));
@@ -679,7 +686,7 @@ export default class Feed extends View {
           // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
           .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
-          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(o.fg).child(r.name))
+          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : o.fg).child(r.name))
           .child(div().flex_1())
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
@@ -714,7 +721,7 @@ export default class Feed extends View {
     const o = { t, ...state, tones: { blocked: read(state.need), working: read(state.work), done: read(state.done), idle: read(state.idle) },
       // A reply's time: the text colour, then halfway to muted, then muted.
       ages: [t.foreground, mix(t.foreground, muted), muted],
-      card, hover, selected, fg: t.foreground, muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background,
+      card, hover, selected, accent: read(t.accent), fg: t.foreground, muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background,
       line: t.border, places };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
