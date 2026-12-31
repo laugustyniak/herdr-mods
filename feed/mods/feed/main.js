@@ -37,7 +37,7 @@ const LIST_MAX = 640;
 const LIST_FILL = 2000;
 const GAP = 7;
 // A group heading with the gap after it.
-const HEAD = 26;
+const HEAD = 28;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -670,7 +670,6 @@ export default class Feed extends View {
       );
   }
 
-  // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   // Filter chips, each in the colour of what it filters; text and border only, never filled. On: the
   // hue on text and border. Off: muted with a dot of the hue. One that would show nothing is dimmed.
   chipRow(o, groups, list, counts) {
@@ -717,6 +716,7 @@ export default class Feed extends View {
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
   }
 
+  // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   row(o, r, sel, now) {
     const on = r === sel;
     const marked = this.marks.has(r.address);
@@ -816,17 +816,21 @@ export default class Feed extends View {
     const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
     this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
-    const heading = (group) =>
-      h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11).cursor_pointer()
-        .on_click((_e, cx) => {
-          folds = new Map(folds).set(`${this.group}:${group.repo}`, !group.folded);
-          if (!group.folded && group.rows.some((r) => r.address === this.sel)) this.sel = null;
-          cx.notify();
-        })
-        .child(div().flex_none().text_color(o.muted).child(group.folded ? "▸" : "▾"))
+    // "other" only marks where the unfolded working ones end: there is nothing to fold.
+    const heading = (group) => {
+      const foldable = group.repo !== "other" || this.group !== "none";
+      return h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11)
+        .when(foldable, (el) => el.cursor_pointer()
+          .on_click((_e, cx) => {
+            folds = new Map(folds).set(`${this.group}:${group.repo}`, !group.folded);
+            if (!group.folded && group.rows.some((r) => r.address === this.sel)) this.sel = null;
+            cx.notify();
+          })
+          .child(div().flex_none().text_color(o.muted).child(group.folded ? "▸" : "▾")))
         .child(div().font_semibold().text_color(o.muted).child(group.repo.toUpperCase()))
         .child(div().text_color(o.dim).child(String(group.rows.length)))
         .child(div().flex_1().h(1).bg(o.line));
+    };
     const items = [];
     if (list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
     for (let i = this.first, used = 0; i < list.length && used < LIST_FILL; i++) {
@@ -905,7 +909,7 @@ export default class Feed extends View {
           // The list fills what the panel leaves it; its height is how far the choice may sit.
           .on_size_change((size, cx) => {
             const room = size.height / (Number(settings()?.zoom) || 1);
-            if (Math.abs(room - (this.room ?? 0)) > 20) {
+            if (room !== this.room) {
               this.room = room;
               cx.notify();
             }
