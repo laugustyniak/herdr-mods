@@ -43,8 +43,9 @@ const BARS = [
   /\d[KM] \(\d+%\)|% cache$/,
   /ctrl\+p commands/,
   /[✓○]\s+Server\s+[✓○]\s+UI\b/,
-  /\bctx [\d ]+\/ [\d ]+ tok\b/,
-  /^S \d+·\d+h\s+A \d+\s+M \d+/,
+  /\bctx [\d ]+\/ [\d ]+ tok\b|\bctx ~?[\d ]+…/,
+  /^S \d+(·\d+h)?\s+A \d+\s+M \d+/,
+  /^\S+ @\S+ .*(MERGE-ONLY|\bno PR$|PR…$)/,
 ];
 
 // How full the agent's context is, in percent, from the status bar at the bottom of its screen:
@@ -60,7 +61,7 @@ export function contextOf(raw) {
 export function screenText(raw) {
   return String(raw ?? "")
     .split("\n")
-    .map((l) => l.replace(/^[\s│┃|]+|[\s│┃|▀-▟]+$/g, ""))
+    .map((l) => l.replace(/[▀-▟]+/g, "").replace(/^[\s│┃|]+|[\s│┃|]+$/g, ""))
     .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l) && !BARS.some((bar) => bar.test(l)))
     .slice(-8)
     .join("\n");

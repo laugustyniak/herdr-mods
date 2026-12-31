@@ -487,6 +487,7 @@ test("screenText keeps prose that only sounds like a status bar, and cuts a curs
   ];
   assert.equal(screenText(prose.join("\n")), prose.join("\n"));
   assert.equal(screenText("It still works. █"), "It still works.");
+  assert.equal(screenText(" ▐▛███▜▌   Claude Code v2"), "Claude Code v2");
 });
 
 // The live colours of the two themes the panel is checked on.
@@ -729,4 +730,13 @@ test("sections: a fold set by hand holds under a filter too; the filtered flat l
   assert.deepEqual(rowsOf(fold([{ address: "1", repo: "a" }], "repo", { folds: shut, filtered: true })), ["#a+"]);
   const flat = sections(mixed, "none", { filtered: true });
   assert.deepEqual([...foldKey(new Map(), flat, "none", mixed[0])], []);
+});
+
+test("screenText drops the status bars a narrow terminal cuts short", () => {
+  for (const bar of [
+    "feat/1-x @main ~2 ?2 MERGE-ONLY! #1 PR…",
+    "me@example.com · team Opus 5.6·medium ctx ~49 73…",
+    "S 110  A 27  M 19/27  mem 39 │ me@example.com",
+  ]) assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+  assert.equal(screenText("Ask @anna ~5 min before."), "Ask @anna ~5 min before.");
 });
