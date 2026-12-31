@@ -5,8 +5,9 @@
 // priority, status, none; staying on topic runs prop topics,
 // default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
-// alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
-// marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
+// alt-v the next saved view (all, decide, cleanup, here; prop views). alt-c switches compact and
+// comfortable, alt-z (or a click on a heading) folds groups; working starts folded. alt-m (or
+// ctrl/shift-click) marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
 // rows that are shown.
 // alt-x closes their sessions, after a list of them is confirmed (Enter in the filter box, or the
 // button); anything else, or 15 s, drops the question.
