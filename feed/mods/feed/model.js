@@ -18,13 +18,7 @@ export function plain(text) {
 export function clipSentences(text, n = 3, max = 320) {
   const s = plain(text);
   const parts = s.split(/(?<=[.!?…])\s+(?=[\p{Lu}\p{N}"'(\[])/u);
-  let out = parts.slice(-n).join(" ");
-  if (out.length > max) {
-    out = out.slice(-(max - 1));
-    const sp = out.indexOf(" ");
-    out = `…${sp > 0 && sp < 24 ? out.slice(sp + 1) : out}`;
-  }
-  return out;
+  return clipStart(parts.slice(-n).join(" "), max);
 }
 
 // The last assistant message with text in the tail of a Claude Code transcript (jsonl).
@@ -42,12 +36,23 @@ export function lastAssistantText(tail) {
   return "";
 }
 
-// What is left of a terminal's last lines without frames, prompts and blanks.
+// Status bars of agents' screens (Claude Code, OpenCode): model and speed, context, cache and cost.
+const BARS = [
+  /^[^\p{L}]*Build( auto)? · .*(Claude|GPT|Gemini|tok\/s)/u,
+  /\d(\.\d+)? tok\/s\W*$/,
+  /\d[KM] \(\d+%\)|% cache$/,
+  /ctrl\+p commands/,
+  /[✓○]\s+Server\s+[✓○]\s+UI\b/,
+  /\bctx [\d ]+\/ [\d ]+ tok\b/,
+  /^S \d+·\d+h\s+A \d+\s+M \d+/,
+];
+
+// What is left of a terminal's last lines without frames, prompts, status bars and blanks.
 export function screenText(raw) {
   return String(raw ?? "")
     .split("\n")
-    .map((l) => l.replace(/^[\s│┃|]+|[\s│┃|]+$/g, ""))
-    .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l))
+    .map((l) => l.replace(/^[\s│┃|]+|[\s│┃|▀-▟]+$/g, ""))
+    .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l) && !BARS.some((bar) => bar.test(l)))
     .slice(-8)
     .join("\n");
 }
@@ -89,10 +94,10 @@ export function pick(palette, value) {
 const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
 const hex = (channels) => `#${channels.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
-// Halfway between two "#rrggbb" colours: a hue a theme has no slot for.
-export function mix(a, b) {
+// Between two "#rrggbb" colours, `t` of the way from a to b: a surface, or a hue a theme has no slot for.
+export function mix(a, b, t = 0.5) {
   const [x, y] = [rgb(a), rgb(b)];
-  return x && y ? hex(x.map((v, i) => (v + y[i]) / 2)) : a;
+  return x && y ? hex(x.map((v, i) => v + (y[i] - v) * t)) : a;
 }
 
 const luminance = (c) => rgb(c).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -104,6 +109,47 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// The colour, moved towards `toward` only as far as it takes to read at 4.5:1 on bg.
+export function readable(color, bg, toward) {
+  if (![color, bg, toward].every(rgb)) return color;
+  let out = color;
+  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < 4.5; t += 0.05) out = mix(color, toward, t);
+  return out;
+}
+
+// [under an hour, under a day, older or unknown]: the time of a reply fades with its age.
+export function freshColor(since, now, [fresh, today, old]) {
+  const age = since ? now - since : Infinity;
+  return age < 3600000 ? fresh : age < 86400000 ? today : old;
+}
+
+// The hue of a "#rrggbb" colour in degrees (0 for a grey).
+export function hueOf(color) {
+  const [r, g, b] = rgb(color).map((v) => v / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  return !d ? 0 : 60 * (max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) % 360;
+}
+
+const hsl = (h, s, l) => hex([0, 8, 4].map((n) => {
+  const k = (n + h / 30) % 12;
+  return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+}));
+
+// A plain colour of a hue, for shades() to make readable.
+export const fromHue = (h) => hsl(h, 0.6, 0.7);
+
+// n hues one after another, each as far round the circle as it can get from the taken ones.
+export function farHues(taken, n) {
+  const all = [...taken];
+  const room = (h) => Math.min(360, ...all.map((t) => Math.min(Math.abs(h - t), 360 - Math.abs(h - t))));
+  return Array.from({ length: n }, () => {
+    let best = 0;
+    for (let h = 1; h < 360; h++) if (room(h) > room(best)) best = h;
+    all.push(best);
+    return best;
+  });
+}
+
 // Three shades of one colour's hue, lighter on a dark background (darker on a light one), all at
 // least 4.5:1 against it. Saturation has a floor, so pastel themes keep the hues apart (0: none).
 export function shades(base, bg, floor = 0.6) {
@@ -112,11 +158,8 @@ export function shades(base, bg, floor = 0.6) {
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const l = (max + min) / 2;
   const s = Math.max(floor, d ? d / (1 - Math.abs(2 * l - 1)) : 0);
-  const h = !d ? 0 : max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  const at = (light) => hex([0, 8, 4].map((n) => {
-    const k = (n + h * 2) % 12;
-    return 255 * (light - s * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
-  }));
+  const h = hueOf(base);
+  const at = (light) => hsl(h, s, light);
   const way = luminance(bg) < 0.18 ? 1 : -1;
   // Short of the pale end, where hues look alike, but never where it cannot be read.
   let start = way > 0 ? Math.min(l - 0.12, 0.6) : Math.max(l + 0.12, 0.4);
@@ -129,6 +172,32 @@ export function branchLabel(branch, tree) {
   if (!tree) return branch ?? "";
   if (tree === branch?.replaceAll("/", "-")) return `wt ${branch}`;
   return [`wt ${tree}`, branch].filter(Boolean).join(" · ");
+}
+
+// Where a session is, without saying a repo twice when the space is named after it.
+export function spaceLine({ repo, space, tab }) {
+  return { repo: String(repo).toLowerCase() === String(space).toLowerCase() ? null : repo, place: [space, tab].filter(Boolean).join(" / ") };
+}
+
+// At most max characters from the end of a report, cut at a word.
+export function clipStart(text, max) {
+  if (text.length <= max) return text;
+  const out = text.slice(-(max - 1));
+  const sp = out.indexOf(" ");
+  return `…${sp >= 0 && sp < 24 ? out.slice(sp + 1) : out}`;
+}
+
+export const REPORT_LINES = 3;
+
+// About how many characters of the report fit on a line of a panel `width` px wide: the paddings,
+// borders and indent take 83 px, a 13px letter a little under 6.3.
+export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.3));
+
+// About how tall a card is: its border and padding (22), the name (23), the two lines of where it
+// is (39), the report, then the note and the reason where shown, 5 px between each.
+export function rowHeight({ text = "", note = "", reason = "" }, perLine) {
+  const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
+  return 22 + 23 + 39 + lines(text, REPORT_LINES) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0);
 }
 
 export function ago(ms, now) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -460,4 +460,95 @@ test("words with digits match only as written", () => {
   const r = { text: "Release 2025 of api-v12, see ticket 4711a." };
   for (const f of ["2025", "v12", "4711a", "relaese"]) assert.ok(matches(r, f), f);
   for (const f of ["2026", "v13", "4711b", "api-v13"]) assert.ok(!matches(r, f), f);
+});
+
+test("screenText drops the status bars of agents' screens", () => {
+  const bars = [
+    "▣  Build · Claude Opus 5.6 · 32.3s · 229.3 tok/s █",
+    "Build auto · Claude Opus 5.6 Claude Agent · medium",
+    "~/github/org/repo:main        339.6K (79%) · 99.8% cache",
+    "ctrl+p commands",
+    "✓ Server ○ UI Theme Tools Experiments",
+    "✓ Server   ○ UI   Theme   Tools   Experiments",
+    "me@example.com · team Opus 5.6·high ctx 276 078 / 500 000 tok $9.64 43h4m 03:18",
+    "S 143·3h  A 14  M 42/51  mem 26",
+  ];
+  for (const bar of bars) assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+});
+
+test("screenText keeps prose that only sounds like a status bar, and cuts a cursor block", () => {
+  const prose = [
+    "The disk is 79% full.",
+    "That costs 3000 tokens, about $0.02.",
+    "Claude Opus 5.6 wrote the first draft.",
+    "Build · test · deploy are the three steps.",
+    "Press ctrl+p to print.",
+    "The server runs 40 tok/s now.",
+  ];
+  assert.equal(screenText(prose.join("\n")), prose.join("\n"));
+  assert.equal(screenText("It still works. █"), "It still works.");
+});
+
+// The live colours of the two themes the panel is checked on.
+const THEMES = {
+  ink: { popover: "#1f252d", fg: "#eeeeef", muted: "#96989c", dim: "#65696f", status: ["#f0705f", "#e5c07b", "#76a8ff", "#e58c9a", "#d9be82"] },
+  gruvbox: { popover: "#1d2021", fg: "#ebdbb2", muted: "#a89984", dim: "#665c54", status: ["#fabd2f", "#83a598", "#b8bb26", "#cc241d", "#d79921", "#458588"] },
+};
+const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+test("mix takes a ratio", () => {
+  assert.equal(mix("#000000", "#ffffff", 0.2), "#333333");
+  assert.equal(mix("#000000", "#ffffff"), "#808080");
+});
+
+test("readable lifts a grey to 4.5:1 on the selected card, and leaves a readable one", () => {
+  for (const { popover, fg, muted, dim } of Object.values(THEMES)) {
+    const card = mix(popover, fg, 0.095);
+    for (const c of [muted, dim]) assert.ok(contrast(readable(c, card, fg), card) >= 4.5, c);
+    assert.equal(readable(fg, card, fg), fg);
+  }
+});
+
+test("freshColor: under an hour, under a day, older", () => {
+  const steps = ["new", "today", "old"], now = 100 * 3600000;
+  assert.equal(freshColor(now - 59 * 60000, now, steps), "new");
+  assert.equal(freshColor(now - 3600000, now, steps), "today");
+  assert.equal(freshColor(now - 24 * 3600000, now, steps), "old");
+  assert.equal(freshColor(0, now, steps), "old");
+});
+
+test("farHues keeps every kind away from the status colours and from each other", () => {
+  for (const [name, { status }] of Object.entries(THEMES)) {
+    const avoid = status.map(hueOf);
+    const out = farHues(avoid, 4);
+    for (const [i, h] of out.entries())
+      for (const other of [...avoid, ...out.slice(0, i)]) assert.ok(apart(h, other) >= 30, `${name}: ${h} by ${other}`);
+    // The repo, picked first, is the farthest: well off the working amber and the P2 pill.
+    for (const taken of avoid) assert.ok(apart(out[0], taken) >= 60, `${name}: repo ${out[0]} by ${taken}`);
+  }
+});
+
+test("fromHue makes a colour of that hue", () => {
+  for (const h of [0, 100, 215, 300]) assert.ok(apart(hueOf(fromHue(h)), h) < 2, `${h}: ${fromHue(h)}`);
+});
+
+test("spaceLine leaves out a repo that is the space's name", () => {
+  assert.deepEqual(spaceLine({ repo: "ai-tax", space: "ai-tax", tab: "x" }), { repo: null, place: "ai-tax / x" });
+  assert.deepEqual(spaceLine({ repo: "Herdr", space: "herdr", tab: "" }), { repo: null, place: "herdr" });
+  assert.deepEqual(spaceLine({ repo: "ai-tax", space: "work", tab: "x" }), { repo: "ai-tax", place: "work / x" });
+});
+
+test("clipStart keeps the end, where the question is", () => {
+  assert.equal(clipStart("short", 20), "short");
+  const out = clipStart(`${"word ".repeat(30)}Merge it?`, 40);
+  assert.ok(out.startsWith("…word") && out.endsWith("Merge it?") && out.length <= 40, out);
+});
+
+test("rowHeight counts the report up to 3 lines, the note and the reason", () => {
+  const per = charsPerLine(486);
+  assert.ok(per > 45 && per < 70, `${per}`);
+  const h = (x) => rowHeight({ text: "x", ...x }, per);
+  assert.equal(h({ text: "x".repeat(per * 10) }) - h({}), 2 * 19.5);
+  assert.equal(h({ reason: "why" }) - h({}), 5 + 19);
+  assert.equal(h({ note: "y".repeat(per * 2) }) - h({}), 5 + 2 * 20);
 });

@@ -13,16 +13,30 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
   −work, >1d. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.
-- One row per agent: a colored dot and status word (needs you, working, done,
-  idle), the short name (`short` label, else tab name), the time since its last
-  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below, two small lines saying where it runs: host (`local`, else the machine
-  of the address), repo, space / tab; then branch (mono; in a linked worktree
-  `wt <folder>`, once when the folder is the branch) and the directory (`~` for
-  any home, cut in the middle). Each kind of field has its own hue,
-  text only, no fills: host teal (ansi6 leaning to ansi2), space / tab violet (ansi5), repo amber
-  (ansi3), branch green (ansi2), directory steel blue (ansi4, not saturated: apart from "done"); hue names as in the `ink`
-  theme. A hash of the value picks one of three
-  shades, each at least 4.5:1 against the panel (`shades` in `model.js`). Below that: the last 3 sentences the agent wrote, muted.
+- One card per agent, so it shows where one ends and the next starts: an opaque
+  surface a step from the panel towards the text colour (4.5%, hover 7%), 1 px
+  border in its own colour, radius 8, padding 10x12, 7 px between cards. The
+  chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
+  and a half-strength accent border. No coloured fills. Steps are worked out
+  from `popover` and `foreground`: a theme's hover may be see-through.
+- Line 1: a colored status dot, the short name (`short` label, else tab name;
+  14.5 semibold, bold when it needs you), the time since its last reply ("4m
+  ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. The
+  lines below share one left edge, under the name. Two small lines say where it
+  runs: status word (needs you, semibold; working, done, idle), host (`local`,
+  else the machine of the address), repo (left out when it is the space's
+  name), space / tab; then branch (mono; in a linked worktree `wt <folder>`,
+  once when the folder is the branch) and the directory (`~` for any home, cut
+  in the middle).
+- Each kind of place has its own hue, text only: repo, branch, host and space
+  get hues as far as can be from the status and priority colours and from each
+  other (`farHues`), the directory the theme's steel blue (ansi4, not
+  saturated). A hash of the value picks one of three shades (`shades`).
+- Then the report, at most 3 lines, cut from the front (the question is at the
+  end), muted; in page mode the note, and the priority reason on one line.
+- Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
+  fades with age: text colour under an hour, halfway to muted under a day,
+  then muted (`freshColor`).
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
@@ -89,7 +103,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
   Then the last 3 sentences, markdown stripped, at most 320 characters (the end
-  is kept).
+  is kept). The screen's end drops frames, prompts, cursor blocks and agents'
+  status bars (model and tok/s, context, cache, cost, key hints).
 - Repo name: parent folder of `git rev-parse --path-format=absolute
   --git-common-dir --git-dir --show-toplevel`'s first line, so `.worktrees/<branch>`
   groups with its repo; a folder that is not git is named by its own folder. A

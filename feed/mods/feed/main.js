@@ -23,14 +23,17 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
 const LOAD_MS = 12000;
+// The chosen row is kept above LIST_MAX px; rows are drawn past it, to LIST_FILL, as tall panels show more.
 const LIST_MAX = 640;
+const LIST_FILL = 2000;
+const GAP = 7;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -580,27 +583,34 @@ export default class Feed extends View {
     });
   }
 
-  // About how tall a row is, for the window the list shows.
-  height(r) {
-    const perLine = Math.max(40, Math.floor((this.width - 90) / 7));
-    return 90 + Math.max(1, Math.ceil(r.text.length / perLine)) * 20;
+  // The panel's width in the px the styles use: on_size_change reports window px, before the zoom.
+  wide() {
+    return this.width / (Number(settings()?.zoom) || 1);
   }
 
-  // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each kind has
-  // its own hue and its value picks the shade, so the same host or space always looks the same.
+  // About how tall a card is, for the window the list shows.
+  height(r) {
+    return rowHeight(this.page ? r : { text: r.text }, charsPerLine(this.wide())) + GAP;
+  }
+
+  // Where a session is: status, host, repo, space/tab, then branch (and worktree) and folder. Each
+  // kind has its own hue and its value picks the shade, so the same host or space always looks the same.
   where(o, r) {
     // Salted by the kind: with it the three hosts in use land on three shades.
     const hue = (kind, value) => pick(o.places[kind], `${kind}:${value}`);
     // About how many characters of 11.5px mono the second line holds.
-    const room = Math.max(30, Math.floor((this.width - 80) / 7));
+    const room = Math.max(30, Math.floor((this.wide() - 80) / 7));
     const branch = midCut(branchLabel(r.branch, r.tree), Math.ceil(room * 0.6));
     const dir = midCut(tilde(r.cwd), Math.max(14, room - branch.length - 2));
+    const { repo, place } = spaceLine(r);
     return v_flex().pl(17).gap(1).text_size(11.5)
       .child(
         h_flex().gap(8).items_center()
+          .child(div().flex_none().text_color(o.tones[r.status] ?? o.tones.idle)
+            .when(r.status === "blocked", (el) => el.font_semibold()).child(STATUS[r.status] ?? r.status))
           .child(div().flex_none().font_medium().text_color(hue("host", r.host)).child(r.host))
-          .child(div().min_w(0).truncate().font_medium().text_color(hue("repo", r.repo)).child(r.repo))
-          .child(div().min_w(0).truncate().text_color(hue("space", r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
+          .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().font_medium().text_color(hue("repo", repo)).child(repo)))
+          .child(div().min_w(0).truncate().text_color(hue("space", r.space)).child(place)),
       )
       .child(
         h_flex().gap(8).items_center()
@@ -609,20 +619,27 @@ export default class Feed extends View {
       );
   }
 
+  // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   row(o, r, sel, now) {
     const on = r === sel;
-    const tone = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
+    const marked = this.marks.has(r.address);
+    const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
+    const surface = on ? o.selected : o.card;
+    // Cut from the front: the question is at the end. The max height only backs up the estimate.
+    const report = clipStart(r.text, charsPerLine(this.wide()) * REPORT_LINES - 8);
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
-      .gap(6)
-      .px(18)
-      .py(12)
-      .rounded(10)
-      .when(on, (el) => el.bg(o.raised))
-      .when(!on, (el) => el.hover((el) => el.bg(o.raised)))
+      .gap(5)
+      .px(12)
+      .py(10)
+      .rounded(8)
+      .bg(surface)
+      // Always a border, so choosing a card doesn't move what is in it.
+      .border(1)
+      .border_color(on ? o.t.accent : marked ? tint(o.t.accent, 0.45) : surface)
+      .when(!on, (el) => el.hover((el) => el.bg(o.hover)))
       .cursor_pointer()
-      .when(this.marks.has(r.address), (el) => el.border(1).border_color(o.t.accent))
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
@@ -634,34 +651,43 @@ export default class Feed extends View {
         cx.notify();
       })
       .child(
-        h_flex().gap(9).items_center().text_size(13)
-          .when(this.marks.has(r.address), (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
-          .child(div().flex_none().w(8).h(8).rounded_full().bg(tone))
-          .child(div().flex_none().w(66).font_medium().text_color(tone).child(STATUS[r.status] ?? r.status))
-          .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.name))
+        h_flex().gap(9).items_center().text_size(14.5)
+          .child(div().flex_none().w(8).h(8).rounded_full().bg(dot))
+          .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
+          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(o.fg).child(r.name))
           .child(div().flex_1())
-          .child(div().flex_none().text_size(12).text_color(o.dim).child(ago(r.since, now)))
+          .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           .when(r.prio != null, (el) =>
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-              .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
+              .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
       .child(this.where(o, r))
-      .child(div().pl(17).text_size(13).line_height(1.5).text_color(r.text ? o.muted : o.dim).when(!r.text, (el) => el.italic()).child(r.text || "…"))
+      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * REPORT_LINES).overflow_hidden().text_color(o.muted)
+        .when(!report, (el) => el.italic()).child(report || "…"))
       .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
-      .when(this.page && Boolean(r.reason), (el) => el.child(div().pl(17).text_size(12).text_color(o.dim).child(r.reason)));
+      .when(this.page && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
   }
 
   render() {
     const t = theme();
-    // Shades of one theme hue per kind, readable on the panel and on the selected row (the lighter of the two).
-    const places = Object.fromEntries(Object.entries({ host: mix(t.ansi6, mix(t.ansi6, t.ansi2)), space: t.ansi5,
-      repo: t.ansi3, branch: t.ansi2, dir: t.ansi4 }).map(([kind, base]) =>
-      // The directory keeps the theme's own saturation: steel, not the blue of the "done" status.
-      [kind, shades(base, t.raised ?? t.popover, kind === "dir" ? 0 : undefined)]));
-    const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
-      fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
-      places };
+    // Opaque steps from the panel towards the text colour: the theme's hover and selected may be see-through.
+    const step = (k) => mix(t.popover, t.foreground, k);
+    const card = step(0.045), hover = step(0.07), selected = step(0.095);
+    // Read on the chosen card, the furthest from the text colour's opposite, so it reads on all of them.
+    const read = (color) => readable(color, selected, t.foreground);
+    const muted = read(t.muted);
+    const state = { need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim };
+    // Each kind of place gets a hue of its own, as far as can be from the status and priority colours;
+    // the directory keeps the theme's steel, unsaturated, apart from the "done" status.
+    const hues = farHues([state.need, state.work, state.done, t.ansi1, t.ansi3, t.ansi4].map(hueOf), 4);
+    const places = Object.fromEntries([...["repo", "branch", "host", "space"].map((kind, i) => [kind, shades(fromHue(hues[i]), selected)]),
+      ["dir", shades(t.ansi4, selected, 0)]]);
+    const o = { t, ...state, tones: { blocked: read(state.need), working: read(state.work), done: read(state.done), idle: read(state.idle) },
+      // A reply's time: the text colour, then halfway to muted, then muted.
+      ages: [t.foreground, mix(t.foreground, muted), muted],
+      card, hover, selected, fg: t.foreground, muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background,
+      line: t.border, places };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;
@@ -688,13 +714,13 @@ export default class Feed extends View {
       this.first++;
     }
     const items = [];
-    for (let i = this.first, used = 0; i < this.shown.length && used < LIST_MAX; i++) {
+    for (let i = this.first, used = 0; i < this.shown.length && used < LIST_FILL; i++) {
       const r = this.shown[i];
       used += est(i);
       if (grouped && (i === this.first || head(i))) {
         const g = gs.find((g) => g.repo === key(r));
         items.push(
-          h_flex().flex_none().px(18).pt(i === this.first ? 2 : 14).pb(4).gap(8).items_center().text_size(11)
+          h_flex().flex_none().px(13).pt(i === this.first ? 2 : 10).pb(1).gap(8).items_center().text_size(11)
             .child(div().font_semibold().text_color(o.muted).child(g.repo.toUpperCase()))
             .child(div().text_color(o.dim).child(String(g.rows.length)))
             .child(div().flex_1().h(1).bg(o.line)),
@@ -774,7 +800,7 @@ export default class Feed extends View {
         ),
       )
       .child(
-        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(2).overflow_hidden()
+        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(GAP).overflow_hidden()
           .on_scroll_wheel((e, cx) => {
             this.wheel = (this.wheel ?? 0) + (e.delta_lines ? e.delta_lines.y * 40 : e.delta.y);
             while (Math.abs(this.wheel) >= 40 && this.shown.length) {
@@ -784,7 +810,7 @@ export default class Feed extends View {
             }
             cx.notify();
           })
-          .when(!this.shown.length, (el) => el.child(div().px(18).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
+          .when(!this.shown.length, (el) => el.child(div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
           .children(items),
       )
       .child(div().flex_none().truncate().text_size(11.5).text_color(o.dim).child(sel?.reason ? `${sel.reason}   ·   ${hints}` : hints));
