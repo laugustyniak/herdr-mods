@@ -53,8 +53,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   heading of the first row drawn stays on top while the list moves.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
   else folds the chosen row's group. In the flat list and by status the working
-  sessions start folded as one line, "WORKING N" (`sections`); a filter shows
-  everything. Folded rows are not selected, marked or closed. Folds last while
+  sessions start folded as one line, "WORKING N" (`sections`); under a filter
+  nothing starts folded, and the flat list has no groups. Folded rows are not selected, marked or closed. Folds last while
   the app runs.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 

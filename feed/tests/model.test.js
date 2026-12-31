@@ -723,3 +723,10 @@ test("chipTip: the token, and its key or how to negate it", () => {
   assert.equal(chipTip("-working"), "-working · alt-w · alt/right-click: st:working");
   assert.equal(chipTip("age:>7d"), "age:>7d · click for the next age");
 });
+
+test("sections: a fold set by hand holds under a filter too; the filtered flat list has none", () => {
+  const shut = new Map([["repo:a", true]]);
+  assert.deepEqual(rowsOf(fold([{ address: "1", repo: "a" }], "repo", { folds: shut, filtered: true })), ["#a+"]);
+  const flat = sections(mixed, "none", { filtered: true });
+  assert.deepEqual([...foldKey(new Map(), flat, "none", mixed[0])], []);
+});

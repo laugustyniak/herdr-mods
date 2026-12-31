@@ -313,10 +313,10 @@ export function groups(rows, by = "repo") {
 const startsFolded = (by, key) => (by === "none" || by === "status") && key === "working";
 
 // The groups with their folded state (folds: "grouping:group" -> folded, as set by hand). The flat
-// list has the working ones as a group of their own, on top. A filtered list is never folded:
-// what was searched for is shown.
+// list has the working ones as a group of their own, on top. Under a filter nothing starts folded
+// (what was searched for is shown); a fold set by hand holds.
 export function sections(rows, by, { folds = new Map(), filtered = false } = {}) {
-  const folded = (key) => !filtered && (folds.get(`${by}:${key}`) ?? startsFolded(by, key));
+  const folded = (key) => folds.get(`${by}:${key}`) ?? (!filtered && startsFolded(by, key));
   if (by !== "none") return groups(rows, by).map((g) => ({ ...g, folded: folded(g.repo) }));
   const working = rows.filter((r) => r.status === "working");
   if (filtered || !working.length) return [{ repo: "", rows, folded: false }];
