@@ -516,6 +516,17 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
+// Chips used less than the rest, folded behind "+N more" on a narrow panel.
+const RARE = /^(t:|tp:|p:[34-]$|st:(idle|done)$)/;
+
+// The chip groups to show, and how many are folded away. One that is on (or negated) always shows.
+export function foldChips(groups, { narrow, more, filter }) {
+  const on = (token) => hasToken(filter, token) || Boolean(negate(token) && hasToken(filter, negate(token)));
+  const rare = (token) => narrow && RARE.test(token) && !on(token);
+  const hidden = groups.flat().filter(([token]) => rare(token)).length;
+  return { groups: more ? groups : groups.map((g) => g.filter(([token]) => !rare(token))), hidden };
+}
+
 // A topic as one word of the filter box.
 export const topicSlug = (topic) => String(topic ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean).join("-");
 

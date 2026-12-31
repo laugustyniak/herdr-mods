@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -707,4 +707,13 @@ test("topics: a name with spaces or commas is one tp: word, through parse, toggl
   assert.equal(toggleToken("tp:billing", "tp:gapq-paper"), "tp:billing,gapq-paper");
   assert.ok(hasToken("tp:billing,gapq-paper", "tp:gapq-paper"));
   assert.deepEqual(chipCounts(rows, "tp:billing", ["tp:gapq-paper", "tp:billing"], { now: NOW }), [2, 1]);
+});
+
+test("foldChips: a narrow panel hides the rare ones, never one that is on", () => {
+  const groups = [[["s:.", "here"], ["t:1", "T1"]], [["p:1", "P1"], ["p:3", "P3"]], [["tp:x", "x"]]];
+  const shown = (x) => foldChips(groups, { narrow: true, more: false, filter: "", ...x });
+  assert.deepEqual(shown({}), { groups: [[["s:.", "here"]], [["p:1", "P1"]], []], hidden: 3 });
+  assert.deepEqual(shown({ filter: "-p:3 tp:x" }).groups.flat().map(([t]) => t), ["s:.", "p:1", "p:3", "tp:x"]);
+  assert.deepEqual(shown({ more: true }), { groups, hidden: 3 });
+  assert.deepEqual(shown({ narrow: false }), { groups, hidden: 0 });
 });

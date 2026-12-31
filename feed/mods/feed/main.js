@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -52,6 +52,8 @@ const CHIP_GROUPS = [
   [["age:>1h", ">1h"]],
 ];
 const TOPIC_CHIPS = 4;
+// Narrower than this (style px), the rarely used chips fold away.
+const NARROW = 700;
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
@@ -691,7 +693,13 @@ export default class Feed extends View {
           })
           .on_mouse_down("right", () => other && (this.chip(other), this.input.focus())));
     };
-    const chips = groups.filter((g) => g.length).flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
+    const fold = foldChips(groups, { narrow: this.wide() < NARROW, more: this.more, filter: this.filter });
+    const chips = fold.groups.filter((g) => g.length).flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
+    if (fold.hidden)
+      chips.push(div().id("fd-chip-more").flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
+        .text_color(o.muted).hover((el) => el.text_color(o.fg))
+        .on_click((_e, cx) => ((this.more = !this.more), cx.notify()))
+        .child(this.more ? "− less" : `+ ${fold.hidden} more`));
     if (hasFilter(this.filter))
       chips.push(div().id("fd-chip-clear").flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
         .border(1).border_color(o.line).text_color(o.fg).hover((el) => el.border_color(o.muted))
