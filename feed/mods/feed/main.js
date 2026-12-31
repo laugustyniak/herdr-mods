@@ -6,6 +6,7 @@
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
 // marks rows, alt-a all shown, alt-u none; priority, done and snooze then act on the marked ones.
+// alt-x closes their sessions, after a list of them is confirmed (Enter or the button).
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
@@ -21,7 +22,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -102,7 +103,7 @@ export default class Feed extends View {
       this.setFilter(this.input.value());
       cx.notify();
     });
-    this.input.on("submit", () => (this.noting ? this.saveNote() : this.go(this.chosen())));
+    this.input.on("submit", () => (this.asking ? this.confirmClose() : this.noting ? this.saveNote() : this.go(this.chosen())));
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
     // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
     // only a click on it does.
@@ -155,6 +156,7 @@ export default class Feed extends View {
   }
 
   setFilter(text) {
+    this.asking = null;
     this.filter = text;
     this.sel = null;
     this.at = 0;
@@ -203,6 +205,12 @@ export default class Feed extends View {
   }
 
   command(c) {
+    // While a close waits for its answer: alt-x again (key repeat) does nothing, any other key cancels.
+    if (this.asking) {
+      if (c === "close") return;
+      this.asking = null;
+      return this.cx.notify();
+    }
     const sel = this.chosen();
     const targets = targetsOf(this.rows(), this.marks, sel);
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
@@ -211,6 +219,7 @@ export default class Feed extends View {
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
+    else if (c === "close" && !this.noting && targets.length) this.askClose(targets);
     else if (c === "mark" && sel) this.toggleMark(sel.address);
     else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
     else if (c === "unmark") this.marks.clear();
@@ -228,6 +237,65 @@ export default class Feed extends View {
       setPrio(addrs, p).catch(() => {}).then(() => Promise.all(addrs.map((a) => this.refresh(a)))).then(() => this.cx.notify());
     }
     this.cx.notify();
+  }
+
+  // Closing is only ever asked for here: the list of what goes, then Enter or the button.
+  askClose(rows) {
+    this.asking = { addrs: rows.map((r) => r.address), warned: new Set(rows.filter(busy).map((r) => r.address)) };
+    this.input.focus();
+  }
+
+  asked() {
+    return this.rows().filter((r) => this.asking.addrs.includes(r.address));
+  }
+
+  confirmClose() {
+    if (!this.asking) return;
+    const rows = this.asked();
+    // One that started working or asking since the list was shown: show it and ask again.
+    const fresh = rows.filter(busy).some((r) => !this.asking.warned.has(r.address));
+    if (fresh) this.asking.warned = new Set(rows.filter(busy).map((r) => r.address));
+    else {
+      this.asking = null;
+      this.closeSessions(rows);
+    }
+    this.cx.notify();
+  }
+
+  // As deck ends a session: keep off (else core brings a shell back), then kill; its pane goes with it.
+  async closeSessions(rows) {
+    const failed = [];
+    for (const r of rows) {
+      await hc(["keep", r.address, "--off"]).catch(() => {});
+      const x = await hc(["kill", r.address]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (x.code === 0) this.marks.delete(r.address);
+      else failed.push(`${r.name}: ${x.stderr.trim().slice(-200)}`);
+    }
+    notify(failed.length
+      ? { title: "Not closed", body: failed.join("\n"), level: "error" }
+      : { title: "Closed", body: rows.map((r) => r.name).join(", "), level: "success", timeout: 4000 });
+    this.cx.notify();
+  }
+
+  confirmPanel(o) {
+    const rows = this.asked();
+    const warning = closeWarning(rows);
+    const button = (id, label, color, onClick) =>
+      div().id(id).flex_none().px(10).py(4).rounded(6).border(1).border_color(o.line).text_color(color).cursor_pointer()
+        .hover((el) => el.bg(o.raised)).on_click(onClick).child(label);
+    return v_flex().id("fd-confirm").min_h(0).flex_shrink(1).gap(10).px(8)
+      .child(div().flex_none().text_size(14).font_semibold().text_color(o.fg).child(`Close ${rows.length} session${rows.length === 1 ? "" : "s"}?`))
+      .when(Boolean(warning), (el) => el.child(div().flex_none().font_semibold().text_color(o.need).child(warning)))
+      .child(
+        h_flex().flex_none().gap(8).text_size(12)
+          .child(button("fd-close-yes", "⏎ Close", o.need, () => this.confirmClose()))
+          .child(button("fd-close-no", "Cancel", o.fg, (_e, cx) => ((this.asking = null), this.input.focus(), cx.notify()))),
+      )
+      .child(v_flex().min_h(0).max_h(LIST_MAX - 120).overflow_y_scrollbar().gap(4).children(rows.map((r) =>
+        h_flex().flex_none().gap(8).text_size(12.5)
+          .child(div().flex_none().w(66).text_color(busy(r) ? o.need : o.dim).child(STATUS[r.status] ?? r.status))
+          .child(div().min_w(0).truncate().text_color(o.fg).child(r.name))
+          .child(div().min_w(0).truncate().text_color(o.dim).child(`${r.repo} · ${r.space}`)))));
   }
 
   toggleMark(address) {
@@ -609,8 +677,8 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
@@ -628,8 +696,9 @@ export default class Feed extends View {
       })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (k === "escape") return this.page ? this.back() : this.dismiss("esc key");
-        if (k === "down") this.step(1);
+        if (k === "escape" && this.asking) this.asking = null;
+        else if (k === "escape") return this.page ? this.back() : this.dismiss("esc key");
+        else if (k === "down") this.step(1);
         else if (k === "up") this.step(-1);
         else return;
         cx.stop_propagation();
@@ -661,7 +730,7 @@ export default class Feed extends View {
         ),
       )
       .child(
-        v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(2).overflow_hidden()
+        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(2).overflow_hidden()
           .on_scroll_wheel((e, cx) => {
             this.wheel = (this.wheel ?? 0) + (e.delta_lines ? e.delta_lines.y * 40 : e.delta.y);
             while (Math.abs(this.wheel) >= 40 && this.shown.length) {

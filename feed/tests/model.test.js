@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -281,4 +281,12 @@ test("targetsOf: the marked rows, else the selected one", () => {
   assert.equal(got(["gone"], rows[1]), "b");
   assert.equal(got(["a"], undefined), "a");
   assert.equal(got([], undefined), "");
+});
+
+test("closeWarning says which sessions about to be closed are working or need you", () => {
+  const r = (...s) => s.map((status) => ({ status }));
+  assert.equal(closeWarning(r("idle", "done")), "");
+  assert.equal(closeWarning(r("working", "idle")), "1 working: closing ends that work.");
+  assert.equal(closeWarning(r("blocked", "working", "working")), "2 working, 1 needs you: closing ends that work.");
+  assert.deepEqual(["working", "blocked", "idle", "done"].map((status) => busy({ status })), [true, true, false, false]);
 });

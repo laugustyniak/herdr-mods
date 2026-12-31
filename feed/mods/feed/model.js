@@ -232,6 +232,16 @@ export function targetsOf(rows, marks, selected) {
   return marked.length ? marked : selected ? [selected] : [];
 }
 
+// A session whose end would lose something: it is working, or it waits for you.
+export const busy = (r) => r.status === "working" || r.status === "blocked";
+
+export function closeWarning(rows) {
+  const count = (s) => rows.filter((r) => r.status === s).length;
+  const [working, blocked] = [count("working"), count("blocked")];
+  const said = [working && `${working} working`, blocked && `${blocked} needs you`].filter(Boolean).join(", ");
+  return said && `${said}: closing ends that work.`;
+}
+
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
 export function indexOf(rows, address, was = 0) {
   const i = rows.findIndex((r) => r.address === address);

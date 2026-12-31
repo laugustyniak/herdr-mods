@@ -12,6 +12,7 @@
     "alt-m": "feed.mark",
     "alt-a": "feed.mark-all",
     "alt-u": "feed.unmark",
+    "alt-x": "feed.close",
     "alt-1": "feed.prio-1",
     "alt-2": "feed.prio-2",
     "alt-3": "feed.prio-3",

@@ -64,6 +64,13 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   outline; the summary says "N marked", and how many of them the filter hides.
   Priority, done and snooze apply to all marked rows, else to the selected one;
   done and snooze then clear the marks. A note stays on one row.
+- `alt-x` asks to close the marked sessions, else the selected one: the list
+  gives way to their names, repos, spaces and status, with a warning line when
+  any is working or needs you. Only Enter or the Close button confirms; a second
+  `alt-x` does nothing, Esc, Cancel, typing or any other command cancels. A
+  session that became working or "needs you" since the list was shown is asked
+  about again. Closing is `hc keep <addr> --off`, then `hc kill <addr>` (the
+  pane goes with it, remote addresses work); failures are notified.
 - Reply time is `status_ms` of `hc get <addr> --json`.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
@@ -123,6 +130,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.
