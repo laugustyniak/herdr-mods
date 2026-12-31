@@ -760,3 +760,8 @@ test("screenText keeps prose with token counts, percentages and speeds", () => {
   for (const bar of ["32.3s · 229.3 tok/s", "339.6K (79%)  ctrl+p commands", "339.6K (79%) · 99.8% cache"])
     assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
 });
+
+test("contextOf reads no context from prose", () => {
+  for (const line of [...PROSE, "Kept 3K (45%) of them.", "  ⏵⏵ bypass permissions on"]) assert.equal(contextOf(line), null, line);
+  assert.equal(contextOf("  339.6K (79%)  ctrl+p commands   "), 79);
+});

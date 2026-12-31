@@ -53,12 +53,16 @@ const BARS = [
   /^\S+ @\S+ .*(MERGE-ONLY|\bno PR$|PR…$)/,
 ];
 
+// A screen line without its frame and block art.
+const bare = (line) => line.replace(/[▀-▟]+/g, "").replace(/^[\s│┃|]+|[\s│┃|]+$/g, "");
+
 // How full the agent's context is, in percent, from the status bar at the bottom of its screen:
 // "ctx 276 078 / 500 000 tok" or "339.6K (79%)". Null when it says neither.
 export function contextOf(raw) {
-  const tail = String(raw ?? "").trimEnd().split("\n").slice(-10).join("\n");
+  const lines = String(raw ?? "").trimEnd().split("\n").slice(-10).map(bare);
+  const tail = lines.join("\n");
   const [, used, max] = /\bctx ([\d ]+?) \/ ([\d ]+?) tok\b/.exec(tail) ?? [];
-  const percent = max ? (100 * Number(used.replaceAll(" ", ""))) / Number(max.replaceAll(" ", "")) : Number(/\d[KM] \((\d{1,3})%\)/.exec(tail)?.[1] ?? NaN);
+  const percent = max ? (100 * Number(used.replaceAll(" ", ""))) / Number(max.replaceAll(" ", "")) : Number(lines.map((l) => TOKENS.exec(l)?.[1]).find(Boolean) ?? NaN);
   return Number.isFinite(percent) ? Math.min(100, Math.round(percent)) : null;
 }
 
@@ -66,7 +70,7 @@ export function contextOf(raw) {
 export function screenText(raw) {
   return String(raw ?? "")
     .split("\n")
-    .map((l) => l.replace(/[▀-▟]+/g, "").replace(/^[\s│┃|]+|[\s│┃|]+$/g, ""))
+    .map(bare)
     .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l) && !BARS.some((bar) => bar.test(l)))
     .slice(-8)
     .join("\n");
