@@ -220,6 +220,9 @@ remembered in localStorage like density.
   or its input box holds unsent text (`hc read`, the `❯` box; no box found counts as unsent text, and
   so does a greyed suggestion in it). Any Feed key, filter change or opened tile cancels a waiting jump.
 - `alt-d` / `alt-p` on the followed session move on at once, past every row they settled.
+- Once a reply has started the 1.5 s wait, the session is no longer followed: if the jump is then
+  held back or cancelled, a second message or `alt-d` / `alt-p` won't move on until it is opened from
+  Feed again.
 - `focused()` can't see a mod's field: it keeps naming the terminal underneath. Feed knows its own
   fields, not other mods': a jump can still take the keyboard from another panel's text box.
 - No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
