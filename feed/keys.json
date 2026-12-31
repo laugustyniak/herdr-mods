@@ -5,6 +5,9 @@
   "mod:feed": {
     "tab": "feed.group",
     "ctrl-s": "feed.sort",
+    "alt-g": "feed.cycle-group",
+    "alt-s": "feed.here",
+    "alt-w": "feed.working",
     "alt-1": "feed.prio-1",
     "alt-2": "feed.prio-2",
     "alt-3": "feed.prio-3",

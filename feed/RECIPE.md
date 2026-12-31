@@ -10,22 +10,34 @@ it different, build it again from here.
 
 A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
-- A filter box with a one-line summary beside it: agent count, how many need
-  you, sort mode (priority / recency), grouping (grouped / flat).
+- A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
+  −work, >1d. Under them a one-line summary: "N of M", how many need you, the
+  active filters, the sort and the grouping.
 - One row per agent: a colored dot and status word (needs you, working, done,
   idle), the short name (`short` label, else tab name), the time since its last
   reply ("4m ago") and a colored P1-P4 pill. Below: repo, branch (mono) and
   space name, muted. Below that: the last 3 sentences the agent wrote, muted.
-- Grouped mode puts a small heading with a count and a rule above each repo.
+- Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
 ## How it behaves
 
 - Type to filter (repo, space, tab, text, short name). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
-- `tab` toggles grouped by repo / flat; `ctrl-s` toggles sort by priority
-  (P1 first, unrated last, ties newest reply first) / by recency. Groups are
-  ordered by their best row.
+- Tokens in the filter box are taken out of the free text (`parseQuery`):
+  `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
+  and `p:-` (unrated), `st:blocked,idle,done` (`blocked` is "needs you"),
+  `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
+  unknown reply time never matches). Different kinds must all hold, values of
+  one kind are alternatives. A half-typed token is ignored.
+- A chip adds or removes its token in the box, so the box is the only filter
+  state; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+- `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
+  oldest reply (unknown last), status (needs you, done, idle, working); ties
+  newest first. The page starts with, and also cycles through, triage.
+- `tab` (popup) or `alt-g` cycles the grouping: repo, space, priority, status,
+  none. Repo and space groups are ordered by their best row, priority and
+  status groups by rank. The popup starts by repo, the page with none.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
   the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.
@@ -48,10 +60,13 @@ Popup behaviour is unchanged.
 - Never closes: Enter runs `layout.switch {name}` (prop `focusLayout`, default
   `focus`) first, then `agent.focus {terminal}`. Esc leaves a note or the focus
   field, nothing more.
-- Flat list, ordered: needs you, then P1..P4 (unrated last), then newest reply
-  (`triage()` in `model.js`). Rows with label `triage.done` = today or
+- Starts flat, sorted "triage": needs you, then P1..P4 (unrated last), then
+  newest reply (`triage()` in `model.js`). In every sort, rows with label `triage.done` = today or
   `triage.snooze` after today (local day, `YYYY-MM-DD`) are hidden. Rows show
   the `triage.note` label and the `prio.reason`.
+- The page is a permanent block beside the terminals, so it never takes the
+  keyboard by itself: not on open, not after a blur. A click on the filter box,
+  a row or a chip gives it the keyboard (the popup takes it and keeps it).
 - `alt-d` sets `triage.done=<today>`, `alt-p` `triage.snooze=<tomorrow>`,
   `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
   Esc cancels), `alt-r` re-ranks. Labels are written with `hc label <addr>`,
@@ -81,8 +96,8 @@ the tail from the end; take the last `type: "assistant"` entry with a
 
 - `mod.json`: overlay popup, `place: "none"`.
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
-  group, filter; tests in `../../tests/model.test.js`, run `node --test`).
+  group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.
