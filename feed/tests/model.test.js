@@ -861,3 +861,32 @@ test("nextLines: the chosen tile takes the second line before the estimate is fu
   // The others are one line, cut with "…".
   assert.equal(nextLines("x".repeat(90), 1, 80), 1);
 });
+
+test("flowStep: a reply in the session opened from Feed moves to the first waiting row", async () => {
+  const { flowStep, FLOW_WINDOW_MS } = await import("../mods/feed/model.js");
+  const shown = [{ address: "a", status: "blocked" }, { address: "b", status: "working" }, { address: "c", status: "idle" }];
+  const follow = { address: "a", was: "blocked", at: 1000 };
+  const live = (status, focused = true) => [{ address: "a", status, focused }];
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 2000 }), { go: "c" });
+  // Still waiting: nothing yet.
+  assert.equal(flowStep(follow, live("blocked"), shown, { now: 2000 }), null);
+  // Moved to another terminal, a field has the keyboard, too late, nothing followed, gone: stop following.
+  assert.deepEqual(flowStep(follow, live("working", false), shown, { now: 2000 }), { stop: "switched" });
+  assert.equal(flowStep(follow, live("working"), shown, { now: 2000, busy: true }), null);
+  assert.deepEqual(flowStep(follow, live("working"), shown, { now: 1000 + FLOW_WINDOW_MS + 1 }), { stop: "late" });
+  assert.equal(flowStep(null, live("working"), shown, { now: 2000 }), null);
+  assert.deepEqual(flowStep(follow, [], shown, { now: 2000 }), { stop: "gone" });
+  // Opened while already working: not a reply.
+  assert.deepEqual(flowStep({ ...follow, was: "working" }, live("working"), shown, { now: 2000 }), { stop: "working" });
+  // Nothing left to answer.
+  assert.deepEqual(flowStep(follow, live("working"), [shown[0], shown[1]], { now: 2000 }), { done: true });
+});
+
+test("holds: the focus is on the agent, its block or a remote id", async () => {
+  const { holds } = await import("../mods/feed/model.js");
+  assert.equal(holds({ terminal: "t5" }, "t5"), true);
+  assert.equal(holds({ terminal: null, agent: "t5" }, "t5"), true);
+  assert.equal(holds({ terminal: "t7z" }, "lukasz-workstation/t7z"), true);
+  assert.equal(holds({ terminal: "t6" }, "t5"), false);
+  assert.equal(holds(null, "t5"), false);
+});

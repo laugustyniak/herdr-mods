@@ -750,3 +750,27 @@ function flip(filter, token) {
   } else if (!on) words.push(token);
   return words.join(" ");
 }
+
+// Flow: after a reply in the session opened from Feed, open the next one. follow = { address, was, at }:
+// the session opened, its status then, when. A reply = it turned working while it still has the keyboard,
+// within FLOW_WINDOW_MS. busy: a field of Feed has the keyboard or a close waits, so not now.
+// agents carry focused = whether the session has the keyboard (holds()).
+// -> { go: address } | { done: true } | { stop: why } | null (keep waiting).
+export const FLOW_WINDOW_MS = 10 * 60 * 1000;
+export function flowStep(follow, agents, shown, { now, busy = false } = {}) {
+  if (!follow) return null;
+  const a = agents.find((x) => x.address === follow.address);
+  if (!a) return { stop: "gone" };
+  if (follow.was === "working") return { stop: "working" };
+  if (!a.focused) return { stop: "switched" };
+  if (now - follow.at > FLOW_WINDOW_MS) return { stop: "late" };
+  if (a.status !== "working" || busy) return null;
+  const next = shown.find((r) => r.status !== "working" && r.address !== follow.address);
+  return next ? { go: next.address } : { done: true };
+}
+
+// Whether the window's focus (focused() of the host) is on this agent; a remote address ends in the id.
+export function holds(f, address) {
+  const ids = [f?.terminal, f?.agent, f?.shown].filter(Boolean);
+  return ids.some((id) => address === id || address.endsWith(`/${id}`) || id.endsWith(`/${address}`));
+}

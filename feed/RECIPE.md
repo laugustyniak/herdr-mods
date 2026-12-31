@@ -190,6 +190,26 @@ Popup behaviour is unchanged.
   argument to `sh`, never inside the script) and then re-ranks. Without it, no
   field.
 
+## Flow (page)
+
+After you answer a session in the main window, Feed opens the next one by itself, so a pass
+through the sessions needs no clicks. `alt-f` toggles it (summary shows `flow`), off by default,
+remembered in localStorage like density.
+
+- Feed follows only a session it opened (click or Enter) while flow is on, with the status it had.
+- A reply = that session turns `working` within 10 minutes while it still has the keyboard
+  (`focused()` names it: terminal, agent block or shown terminal; a remote address ends in that id).
+  It is looked at every second. Then, after 1.5 s, Feed opens the first row of its list (current
+  order and filters) that is not `working` and not the one just answered, and shows
+  `→ next: <name>` in the summary for 3 s; with nothing left it shows `all done`.
+- It never moves when the session lost the keyboard (you went elsewhere), when one of Feed's fields
+  has the keyboard, while a close waits for its answer or a note is being written, or when the
+  session was already `working` when opened.
+- `alt-d` / `alt-p` on the followed session also move on.
+- No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
+  Click the previous tile instead.
+- `flowStep` and `holds` in model.js are the pure parts, with tests.
+
 ## How the transcript is found
 
 One `exec("sh", ...)` per agent, on the agent's machine (`on: machine`), so
