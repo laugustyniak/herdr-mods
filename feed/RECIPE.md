@@ -42,6 +42,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   (1 line, no reason); kept in `localStorage`.
 - Grouping puts a small heading with a count and a rule above each group; the
   heading of the first row drawn stays on top while the list moves.
+- A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
+  else folds the chosen row's group. In the flat list and by status the working
+  sessions start folded as one line, "WORKING N" (`sections`); a filter shows
+  everything. Folded rows are not selected, marked or closed. Folds last while
+  the app runs.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
 ## How it behaves
@@ -164,6 +169,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

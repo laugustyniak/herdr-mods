@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, listItems, scrollTo, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -48,6 +48,7 @@ const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
 const said = new Map();
+let folds = new Map();
 const repos = new Map();
 
 // One command loop for the module, not one per view: a loop cancelled with its view leaves its
@@ -254,6 +255,7 @@ export default class Feed extends View {
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
     else if (c === "sort") this.by = next(this.sorts, this.by);
+    else if (c === "fold") folds = foldKey(folds, this.sections ?? [], this.group, sel);
     else if (c === "density") {
       this.compact = !this.compact;
       localStorage.setItem("density", this.compact ? "compact" : "comfortable");
@@ -710,20 +712,26 @@ export default class Feed extends View {
     const found = select(all, this.filter, { here, now });
     const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter, CHIPS.map(([token]) => token), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
-    const gs = groups(sorted, this.group);
-    this.shown = gs.flatMap((g) => g.rows);
+    this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()) });
+    // Folded rows are not shown: no key moves to, marks or closes them.
+    this.shown = this.sections.filter((g) => !g.folded).flatMap((g) => g.rows);
     this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
     this.sel = sel?.address ?? null;
 
     // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
     // window starting inside a group keeps that group's heading on top.
-    const list = listItems(gs);
+    const list = listItems(this.sections);
     const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
     this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, LIST_MAX) : 0;
     const heading = (group) =>
-      h_flex().flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11)
+      h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11).cursor_pointer()
+        .on_click((_e, cx) => {
+          folds = new Map(folds).set(`${this.group}:${group.repo}`, !group.folded);
+          cx.notify();
+        })
+        .child(div().flex_none().text_color(o.muted).child(group.folded ? "▸" : "▾"))
         .child(div().font_semibold().text_color(o.muted).child(group.repo.toUpperCase()))
         .child(div().text_color(o.dim).child(String(group.rows.length)))
         .child(div().flex_1().h(1).bg(o.line));
@@ -734,7 +742,7 @@ export default class Feed extends View {
       items.push(list[i].row ? this.row(o, list[i].row, sel, now) : heading(list[i].group));
     }
 
-    const need = (this.page ? this.shown : all).filter((r) => r.status === "blocked").length;
+    const need = (this.page ? sorted : all).filter((r) => r.status === "blocked").length;
     const q = parseQuery(this.filter);
     const active = [
       q.spaces.length && `s:${q.spaces.join(",")}`,
@@ -749,10 +757,10 @@ export default class Feed extends View {
     const marked = this.marks.size && `${this.marks.size} marked${hidden ? ` (${hidden} not shown)` : ""}`;
     const summary = this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
@@ -815,7 +823,7 @@ export default class Feed extends View {
             }
             cx.notify();
           })
-          .when(!this.shown.length, (el) => el.child(div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
+          .when(!sorted.length, (el) => el.child(div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
           .children(items),
       )
       .child(div().flex_none().truncate().text_size(11.5).text_color(o.dim).child(sel?.reason ? `${sel.reason}   ·   ${hints}` : hints));

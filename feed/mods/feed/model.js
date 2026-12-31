@@ -300,11 +300,39 @@ export function groups(rows, by = "repo") {
   return [...m].map(([repo, rs]) => ({ repo, rows: rs }));
 }
 
+// Working sessions need nothing from you, so where the status decides, they start folded into one line.
+const startsFolded = (by, key) => (by === "none" || by === "status") && key === "working";
+
+// The groups with their folded state (folds: "grouping:group" -> folded, as set by hand). The flat
+// list has the working ones as a group of their own, on top. A filtered list is never folded:
+// what was searched for is shown.
+export function sections(rows, by, { folds = new Map(), filtered = false } = {}) {
+  const folded = (key) => !filtered && (folds.get(`${by}:${key}`) ?? startsFolded(by, key));
+  if (by !== "none") return groups(rows, by).map((g) => ({ ...g, folded: folded(g.repo) }));
+  const working = rows.filter((r) => r.status === "working");
+  if (filtered || !working.length) return [{ repo: "", rows, folded: false }];
+  const rest = rows.filter((r) => r.status !== "working");
+  const shut = folded("working");
+  return [{ repo: "working", rows: working, folded: shut }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
+}
+
+// The fold key: opens every folded group, else folds the chosen row's (flat list: the working one).
+export function foldKey(folds, list, by, chosen) {
+  const out = new Map(folds);
+  const shut = list.filter((g) => g.folded);
+  for (const g of shut) out.set(`${by}:${g.repo}`, false);
+  if (!shut.length) {
+    const g = by === "none" ? list.find((g) => g.repo === "working") : list.find((g) => g.rows.includes(chosen));
+    if (g) out.set(`${by}:${g.repo}`, true);
+  }
+  return out;
+}
+
 // The list as drawn: each named group's heading, then its rows.
 export function listItems(groups) {
   return groups.flatMap((group) => [
-    ...(group.repo ? [{ group }] : []),
-    ...group.rows.map((row) => ({ row, group })),
+    ...(group.repo ? [{ group, folded: Boolean(group.folded) }] : []),
+    ...(group.folded ? [] : group.rows.map((row) => ({ row, group }))),
   ]);
 }
 

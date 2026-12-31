@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -574,4 +574,31 @@ test("scrollTo keeps the chosen item in sight, with room for the stuck heading",
   assert.equal(scrollTo(items, 0, 2, size, 20), 2);
   // Scrolling up shows the heading above the first row of a group.
   assert.equal(scrollTo(items, 4, 1, size, 30), 0);
+});
+
+const mixed = [{ address: "w", status: "working" }, { address: "i", status: "idle" }];
+const shownOf = (items) => items.filter((i) => i.row).map((i) => i.row.address);
+const fold = (rows, by, opts) => listItems(sections(rows, by, opts));
+
+test("sections: working folds into one line in the flat list and by status", () => {
+  assert.deepEqual(rowsOf(fold(mixed, "none")), ["#working+", "i"]);
+  assert.deepEqual(rowsOf(fold(mixed, "status")), ["#idle", "i", "#working+"]);
+  assert.deepEqual(shownOf(fold([mixed[1]], "none")), ["i"]);
+});
+
+test("sections: unfolded by hand, or by a filter; other groupings start open", () => {
+  const open = new Map([["none:working", false]]);
+  assert.deepEqual(rowsOf(fold(mixed, "none", { folds: open })), ["#working", "w", "#other", "i"]);
+  assert.deepEqual(rowsOf(fold(mixed, "none", { filtered: true })), ["w", "i"]);
+  assert.deepEqual(shownOf(fold(mixed.map((r) => ({ ...r, repo: "working" })), "repo")), ["w", "i"]);
+  const shut = new Map([["repo:a", true]]);
+  assert.deepEqual(rowsOf(fold([{ address: "1", repo: "a" }], "repo", { folds: shut })), ["#a+"]);
+});
+
+test("foldKey: unfolds everything, else folds the chosen row's group", () => {
+  const next = (folds, by, rows, chosen) => [...foldKey(folds, sections(rows, by, { folds }), by, chosen)];
+  assert.deepEqual(next(new Map(), "none", mixed, mixed[1]), [["none:working", false]]);
+  assert.deepEqual(next(new Map([["none:working", false]]), "none", mixed, mixed[1]), [["none:working", true]]);
+  const rows = [{ address: "1", repo: "a" }, { address: "2", repo: "b" }];
+  assert.deepEqual(next(new Map(), "repo", rows, rows[1]), [["repo:b", true]]);
 });
