@@ -71,8 +71,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   done and snooze then clear the marks. A note stays on one row.
 - `alt-x` asks to close the marked sessions, else the selected one: the list
   gives way to their names, repos, spaces and status, with a warning line when
-  any is working or needs you. Only Enter or the Close button confirms; a second
-  `alt-x` does nothing, Esc, Cancel, typing or any other command cancels. A
+  any is working or needs you. Only Enter in the filter box or the Close button
+  confirms; a second `alt-x` does nothing. Esc, Cancel, typing or a click in the
+  filter or focus field (on the page also their gaining focus), arrows, any
+  other command and 15 s without an answer cancel; Enter in the focus field
+  never confirms. A
   session that became working or "needs you" since the list was shown is asked
   about again. Closing is `hc keep <addr> --off`, then `hc kill <addr>` (the
   pane goes with it, remote addresses work); failures are notified.

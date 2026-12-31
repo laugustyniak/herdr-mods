@@ -6,7 +6,8 @@
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
 // marks rows, alt-a all shown, alt-u none; priority, done and snooze then act on the marked ones.
-// alt-x closes their sessions, after a list of them is confirmed (Enter or the button).
+// alt-x closes their sessions, after a list of them is confirmed (Enter in the filter box, or the
+// button); anything else, or 15 s, drops the question.
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
@@ -28,6 +29,8 @@ const POLL_MS = 5000;
 const BATCH = 8;
 const LOAD_MS = 12000;
 const LIST_MAX = 640;
+// A close left unanswered is dropped: the page block lives forever.
+const ASK_MS = 15000;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -98,6 +101,7 @@ export default class Feed extends View {
 
     this.input = InputState.new({ placeholder: "Type to filter…" });
     this.input.on("change", (_e, cx) => {
+      this.cancelAsk();
       // Writing a note reuses the filter box: what is typed is the note, the filter waits.
       if (this.noting) return;
       this.setFilter(this.input.value());
@@ -108,7 +112,14 @@ export default class Feed extends View {
     // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
     // only a click on it does.
     this.keep = this.input;
-    const own = (input) => () => ((this.closing = false), (this.keep = input), (current = this));
+    const own = (input) => () => {
+      // The popup takes the keyboard back by itself (after the Close button too), so only there a
+      // focus of the filter says nothing; its clicks cancel.
+      if (this.page || input !== this.input) this.cancelAsk();
+      this.closing = false;
+      this.keep = input;
+      current = this;
+    };
     this.input.on("focus", own(this.input));
     const back = (_e, cx) => {
       cx.timer.after(40, () => {
@@ -126,7 +137,8 @@ export default class Feed extends View {
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
       this.fin.on("focus", own(this.fin));
-      this.fin.on("submit", () => (this.asking ? this.confirmClose() : this.saveFocus()));
+      this.fin.on("change", () => this.cancelAsk());
+      this.fin.on("submit", () => (this.cancelAsk(), this.saveFocus()));
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
       }).catch(() => {});
@@ -153,6 +165,12 @@ export default class Feed extends View {
         }
       });
     }
+  }
+
+  cancelAsk() {
+    if (!this.asking) return;
+    this.asking = null;
+    this.cx.notify();
   }
 
   setFilter(text) {
@@ -242,7 +260,7 @@ export default class Feed extends View {
   // Closing is only ever asked for here: the list of what goes, then Enter or the button. The
   // keyboard stays where it is: taken from a terminal, the next Enter typed there would confirm.
   askClose(rows) {
-    this.asking = { addrs: rows.map((r) => r.address), warned: new Set(rows.filter(busy).map((r) => r.address)) };
+    this.asking = { addrs: rows.map((r) => r.address), warned: new Set(rows.filter(busy).map((r) => r.address)), at: Date.now() };
   }
 
   asked() {
@@ -251,6 +269,7 @@ export default class Feed extends View {
 
   confirmClose() {
     if (!this.asking) return;
+    if (Date.now() - this.asking.at > ASK_MS) return this.cancelAsk();
     const rows = this.asked();
     // One that started working or asking since the list was shown: show it and ask again.
     const fresh = rows.filter(busy).some((r) => !this.asking.warned.has(r.address));
@@ -453,6 +472,7 @@ export default class Feed extends View {
   // Refreshes every agent, a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
+    if (this.asking && Date.now() - this.asking.at > ASK_MS) this.cancelAsk();
     if (this.busy || this.closed) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -721,6 +741,7 @@ export default class Feed extends View {
         const k = e.keystroke;
         if (k === "escape" && this.asking) this.asking = null;
         else if (k === "escape") return this.page ? this.back() : this.dismiss("esc key");
+        else if (this.asking && (k === "down" || k === "up")) this.asking = null;
         else if (k === "down") this.step(1);
         else if (k === "up") this.step(-1);
         else return;
@@ -729,7 +750,7 @@ export default class Feed extends View {
       })
       .child(
         h_flex().id("fd-filter").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
-          .on_click(() => this.input.focus())
+          .on_click(() => (this.cancelAsk(), this.input.focus()))
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
       .child(
@@ -747,7 +768,7 @@ export default class Feed extends View {
       .when(Boolean(this.fin), (el) =>
         el.child(
           h_flex().id("fd-focus").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
-            .on_click(() => this.fin.focus())
+            .on_click(() => (this.cancelAsk(), this.fin.focus()))
             .child(div().flex_none().text_size(12).text_color(o.dim).child("Focus"))
             .child(Input.new(this.fin).flex_1().h_full().text_size(13).text_color(o.fg)),
         ),
