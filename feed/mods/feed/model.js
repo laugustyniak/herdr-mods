@@ -752,8 +752,9 @@ function flip(filter, token) {
 }
 
 // Flow: after a reply in the session opened from Feed, open the next one. follow = { address, was, at }:
-// the session opened, its status then, when. A reply = it turned working while it still has the keyboard,
-// within FLOW_WINDOW_MS. busy: a field of Feed has the keyboard or a close waits, so not now.
+// the session opened, its status then, when. flowStep watches for it to turn working while it still has
+// the keyboard, within FLOW_WINDOW_MS; userSentSince says whether that was the user's doing; flowBlock is
+// asked again right before the jump. busy: a field of Feed has the keyboard or a close waits, so not now.
 // agents carry focused = whether the session has the keyboard (holds()).
 // -> { go: address } | { done: true } | { stop: why } | null (keep waiting).
 export const FLOW_WINDOW_MS = 10 * 60 * 1000;
@@ -765,12 +766,65 @@ export function flowStep(follow, agents, shown, { now, busy = false } = {}) {
   if (!a.focused) return { stop: "switched" };
   if (now - follow.at > FLOW_WINDOW_MS) return { stop: "late" };
   if (a.status !== "working" || busy) return null;
-  const next = shown.find((r) => r.status !== "working" && r.address !== follow.address);
+  const next = flowNext(shown, follow.address);
   return next ? { go: next.address } : { done: true };
 }
 
-// Whether the window's focus (focused() of the host) is on this agent; a remote address ends in the id.
+// The row flow opens: the first that isn't working, isn't the one left and wasn't just settled (skip:
+// their labels are read again only later).
+export function flowNext(shown, from, skip = []) {
+  return shown.find((r) => r.status !== "working" && r.address !== from && !skip.includes(r.address));
+}
+
+// Why flow must not jump away from `from` right now, else null. A jump moves the keyboard, so keys
+// meant for one session would land in another. settle: alt-d / alt-p, pressed in Feed itself, so a
+// field has the keyboard there and no reply is involved. focused is the host's focused(), which still
+// names the terminal underneath while a mod's field has the keyboard: only `typing` tells that.
+export function flowBlock({ flow, asking, noting, typing, active, focused, from, status, userSentSince, draft, settle = false }) {
+  if (!flow) return "off";
+  if (asking) return "asking";
+  if (noting) return "noting";
+  if (!active) return "inactive";
+  if (!holds(focused, from)) return "switched";
+  if (settle) return null;
+  if (typing) return "typing";
+  if (status !== "working") return "not working";
+  if (!userSentSince) return "no message";
+  // Unknown (null) counts as unsent text.
+  return draft === false ? null : "draft";
+}
+
+// Whether the keyboard's terminal is this one, by the full address ("machine/t7" is not "t7"). A shown
+// replacement takes the pane's place. focused().agent says nothing: it names some agent even on a shell.
 export function holds(f, address) {
-  const ids = [f?.terminal, f?.agent, f?.shown].filter(Boolean);
-  return ids.some((id) => address === id || address.endsWith(`/${id}`) || id.endsWith(`/${address}`));
+  return (f?.shown ?? f?.terminal) === address;
+}
+
+// Whether a Claude Code transcript (jsonl tail) holds a message a person wrote after `at` (ms). Task
+// notifications, hooks, tool results and other agents' `hc send` are not one; without `origin` neither.
+export function userSentSince(tail, at) {
+  return String(tail ?? "").split("\n").some((line) => {
+    if (!line.includes('"human"')) return false;
+    let o;
+    try { o = JSON.parse(line); } catch { return false; }
+    if (o?.type !== "user" || o.origin?.kind !== "human" || o.isMeta || o.isSidechain || o.isCompactSummary) return false;
+    const c = o.message?.content;
+    if (Array.isArray(c) && c.some((p) => p?.type === "tool_result")) return false;
+    const text = typeof c === "string" ? c : (c ?? []).filter((p) => p?.type === "text").map((p) => p.text).join("\n");
+    return Boolean(text.trim()) && !/^\s*<hc[\s>]/.test(text) && Date.parse(o.timestamp) > at;
+  });
+}
+
+// Whether Claude Code's input box, "❯ …" between two rules on its screen, holds unsent text (a greyed
+// suggestion reads as text too). Null when there is no whole box to look at.
+const RULE = /^\s*─{3,}/;
+export function inputDraft(screen) {
+  const lines = String(screen ?? "").split("\n");
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!lines[i].startsWith("❯") || !RULE.test(lines[i - 1])) continue;
+    const end = lines.findIndex((l, j) => j > i && RULE.test(l));
+    if (end < 0) return null;
+    return Boolean([lines[i].slice(1), ...lines.slice(i + 1, end)].join("").trim());
+  }
+  return null;
 }

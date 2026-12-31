@@ -24,9 +24,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, holds } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, inputDraft } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -74,6 +74,7 @@ let tagging = false;
 let tagTried = 0;
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
+const getAgent = (address) => hc(["get", address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
 
 // Prints "<transcript> <size> <mtime>", then the transcript's tail unless that line equals $3
@@ -120,6 +121,8 @@ export default class Feed extends View {
     // Flow (page): after a reply in the session opened from here, the next one opens by itself.
     this.flow = this.page && localStorage.getItem("flow") === "on";
     this.follow = null;
+    // The jump waiting out its breath: one at a time.
+    this.pending = null;
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
     this.repos = repos;
@@ -127,6 +130,7 @@ export default class Feed extends View {
     this.input = InputState.new({ placeholder: "Type to filter…" });
     this.input.on("change", (_e, cx) => {
       this.cancelAsk();
+      this.stopJump();
       // Writing a note reuses the filter box: what is typed is the note, the filter waits.
       if (this.noting) return;
       this.setFilter(this.input.value());
@@ -142,7 +146,7 @@ export default class Feed extends View {
       // focus of the filter says nothing; its clicks cancel.
       if (this.page || input !== this.input) this.cancelAsk();
       this.closing = false;
-      this.typing = true;
+      this.field = input;
       this.keep = input;
       current = this;
     };
@@ -152,8 +156,10 @@ export default class Feed extends View {
         if (!this.closing) this.keep.focus();
       });
     };
-    // Flow waits while one of Feed's fields has the keyboard.
-    this.input.on("blur", () => (this.typing = false));
+    // Flow waits while one of Feed's fields has the keyboard (focused() doesn't say so). By field: the
+    // other's focus may come before this one's blur.
+    const left = (input) => () => this.field === input && (this.field = null);
+    this.input.on("blur", left(this.input));
     if (!this.page) {
       this.input.on("blur", back);
       this.input.focus();
@@ -165,8 +171,8 @@ export default class Feed extends View {
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
       this.fin.on("focus", own(this.fin));
-      this.fin.on("blur", () => (this.typing = false));
-      this.fin.on("change", () => this.cancelAsk());
+      this.fin.on("blur", left(this.fin));
+      this.fin.on("change", () => (this.cancelAsk(), this.stopJump()));
       this.fin.on("submit", () => (this.cancelAsk(), this.saveFocus()));
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
@@ -206,6 +212,7 @@ export default class Feed extends View {
 
   setFilter(text) {
     this.ask("cancel");
+    this.stopJump();
     this.filter = text;
     this.sel = null;
     this.at = 0;
@@ -260,6 +267,8 @@ export default class Feed extends View {
   }
 
   command(c) {
+    // Any key of Feed's means the user is busy here: a waiting jump is off.
+    this.stopJump();
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
@@ -278,8 +287,13 @@ export default class Feed extends View {
     else if ((c === "done" || c === "snooze") && this.page && targets.length) {
       this.label(targets, `triage.${c}=${dayISO(Date.now(), c === "snooze" ? 1 : 0)}`);
       this.marks.clear();
-      // In flow, settling the open session moves on too.
-      if (this.flow && targets.some((r) => r.address === this.follow?.address)) this.advance(this.follow.address);
+      // In flow, settling the open session moves on too, at once: the key was just pressed.
+      const settled = targets.map((r) => r.address);
+      const from = this.follow?.address;
+      if (settled.includes(from) && !this.blocked(from, { settle: true })) {
+        this.follow = null;
+        this.jump(from, this.cx, settled);
+      }
     }
     else if (c === "flow" && this.page) {
       this.flow = !this.flow;
@@ -361,6 +375,7 @@ export default class Feed extends View {
   }
 
   toggleMark(address) {
+    this.stopJump();
     if (!this.marks.delete(address)) this.marks.add(address);
   }
 
@@ -439,6 +454,7 @@ export default class Feed extends View {
 
   // Moves the choice by d rows from where it is now.
   step(d) {
+    this.stopJump();
     const n = this.shown.length;
     if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
   }
@@ -448,30 +464,74 @@ export default class Feed extends View {
     this.end();
   }
 
-  // Flow: the followed session got its reply, so the next one opens after a breath.
+  // Flow: the followed session turned working; if the user's message did that, the next one opens
+  // after a breath.
   flowTick(cx) {
-    if (!this.flow || !this.follow || this.closed) return;
+    const follow = this.follow;
+    if (!this.flow || !follow || this.closed || this.pending || this.proving) return;
     const f = focused();
     const live = agents().map((a) => ({ ...a, focused: holds(f, a.address) }));
-    const step = flowStep(this.follow, live, this.shown ?? [], { now: Date.now(), busy: this.typing || Boolean(this.asking || this.noting) });
+    const step = flowStep(follow, live, this.shown ?? [], { now: Date.now(), busy: Boolean(this.field || this.asking || this.noting) });
     if (!step) return;
-    if (step.stop) this.follow = null;
-    else if (step.done) (this.follow = null), this.hop("all done", cx);
-    else if (step.go) this.advance(this.follow.address, cx);
+    if (step.stop) {
+      // Otherwise it stays the open session, for alt-d / alt-p.
+      if (step.stop === "switched" || step.stop === "gone") this.follow = null;
+      return;
+    }
+    this.proving = true;
+    cx.spawn(async (cx) => {
+      try {
+        const sent = await this.within(cx, this.sentSince(follow.address, follow.at));
+        if (sent && this.follow === follow && !this.closed) this.advance(cx, follow.address);
+      } finally {
+        this.proving = false;
+      }
+    });
   }
 
-  advance(from, cx = this.cx) {
+  // Whether the user wrote to the session after `at`. Only a Claude Code transcript can tell.
+  async sentSince(address, at) {
+    const got = await getAgent(address);
+    const app = agents().find((a) => a.address === address)?.app ?? got?.status?.app;
+    if (!got || app !== "claude-code") return false;
+    const read = await this.transcript(got, machineOf(address), "");
+    return userSentSince(read?.tail, at);
+  }
+
+  advance(cx, from) {
     this.follow = null;
-    cx.timer.after(1500, (cx) => {
-      if (this.closed) return;
-      // Still there: the session answered keeps the keyboard, nothing else was opened meanwhile.
-      if (!holds(focused(), from) && !this.typing) return;
-      const next = (this.shown ?? []).find((r) => r.status !== "working" && r.address !== from);
-      if (!next) return this.hop("all done", cx);
-      this.sel = next.address;
-      this.go(next);
-      this.hop(`→ next: ${next.name}`, cx);
+    this.stopJump();
+    const jump = (this.pending = {});
+    jump.timer = cx.timer.after(1500, (cx) => cx.spawn(async (cx) => {
+      const screen = await this.within(cx, hc(["read", from]));
+      // Cancelling the timer doesn't stop what is already past it.
+      if (this.pending !== jump || this.closed) return;
+      this.pending = null;
+      // Nothing is awaited between this look and the jump. userSentSince: proven before the breath.
+      const draft = screen && screen.code === 0 ? inputDraft(screen.stdout) : null;
+      if (!this.blocked(from, { userSentSince: true, draft })) this.jump(from, cx);
+    }));
+  }
+
+  stopJump() {
+    this.pending?.timer.cancel();
+    this.pending = null;
+  }
+
+  // flowBlock on what is true now.
+  blocked(from, more) {
+    return flowBlock({
+      flow: this.flow, asking: Boolean(this.asking), noting: Boolean(this.noting), typing: Boolean(this.field),
+      active: Boolean(appWindow()?.active), focused: focused(), from, status: agents().find((a) => a.address === from)?.status, ...more,
     });
+  }
+
+  jump(from, cx, skip) {
+    const next = flowNext(this.shown ?? [], from, skip);
+    if (!next) return this.hop("all done", cx);
+    this.sel = next.address;
+    this.go(next);
+    this.hop(`→ next: ${next.name}`, cx);
   }
 
   // A line in the summary for 3 s.
@@ -484,6 +544,7 @@ export default class Feed extends View {
 
   end() {
     this.closed = true;
+    this.stopJump();
     this.hopTimer?.cancel();
     if (current === this) current = null;
     for (const t of this.tasks) t.cancel();
@@ -498,6 +559,7 @@ export default class Feed extends View {
 
   go(r) {
     if (!r) return;
+    this.stopJump();
     // Followed for flow: what it waited on when opened, so its turn to working reads as a reply.
     this.follow = this.flow ? { address: r.address, was: r.status, at: Date.now() } : null;
     // The page stays; the focus layout comes first so the agent is focused in it.
@@ -599,22 +661,31 @@ export default class Feed extends View {
     });
   }
 
+  // { key, tail } of a Claude Code session's transcript, read on its machine; the tail is empty when the
+  // key (path, size, time) is still `last`. Null when there is none.
+  async transcript(got, machine, last) {
+    const pid = got.foreground?.pid;
+    const cwd = got.foreground?.cwd ?? got.cwd ?? "";
+    if (!pid || !cwd) return null;
+    const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, last], { on: machine, timeout: 15000 }).catch(() => null);
+    const [key, ...rest] = (r?.stdout ?? "").split("\n");
+    return r?.code === 0 && key ? { key, tail: rest.join("\n") } : null;
+  }
+
   // What's known of one agent; true when it changed.
   async load(a, where) {
-    const got = await hc(["get", a.address, "--json"]).then((r) => (r.code === 0 ? JSON.parse(r.stdout) : null)).catch(() => null);
+    const got = await getAgent(a.address);
     if (!got) return false;
     const machine = machineOf(a.address);
     const cwd = got.foreground?.cwd ?? got.cwd ?? "";
     const prev = this.said.get(a.address) ?? {};
     let text = "", key = null, clipped = false, from = "transcript";
-    const pid = got.foreground?.pid;
-    if (pid && cwd && (a.app ?? got.status?.app) === "claude-code") {
-      const r = await exec("sh", ["-c", TRANSCRIPT, "sh", String(pid), cwd, prev.key ?? ""], { on: machine, timeout: 15000 }).catch(() => null);
-      const [first, ...rest] = (r?.stdout ?? "").split("\n");
-      if (r?.code === 0 && first) {
-        key = first;
-        if (first === prev.key && prev.from === "transcript") [text, clipped] = [prev.text ?? "", true];
-        else text = lastAssistantText(rest.join("\n"));
+    if ((a.app ?? got.status?.app) === "claude-code") {
+      const read = await this.transcript(got, machine, prev.key ?? "");
+      if (read) {
+        key = read.key;
+        if (key === prev.key && prev.from === "transcript") [text, clipped] = [prev.text ?? "", true];
+        else text = lastAssistantText(read.tail);
       }
     }
     // The screen's end is read for two things: the context bar (again only when the agent has moved

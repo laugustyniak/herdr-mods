@@ -882,11 +882,79 @@ test("flowStep: a reply in the session opened from Feed moves to the first waiti
   assert.deepEqual(flowStep(follow, live("working"), [shown[0], shown[1]], { now: 2000 }), { done: true });
 });
 
-test("holds: the focus is on the agent, its block or a remote id", async () => {
+test("holds: the keyboard's terminal is exactly this address", async () => {
   const { holds } = await import("../mods/feed/model.js");
-  assert.equal(holds({ terminal: "t5" }, "t5"), true);
-  assert.equal(holds({ terminal: null, agent: "t5" }, "t5"), true);
-  assert.equal(holds({ terminal: "t7z" }, "lukasz-workstation/t7z"), true);
+  assert.equal(holds({ terminal: "t5", shown: null }, "t5"), true);
+  assert.equal(holds({ terminal: "lukasz-workstation/t7z" }, "lukasz-workstation/t7z"), true);
   assert.equal(holds({ terminal: "t6" }, "t5"), false);
   assert.equal(holds(null, "t5"), false);
+  // The same id on two machines is two sessions.
+  assert.equal(holds({ terminal: "t60" }, "lukasz-workstation/t60"), false);
+  assert.equal(holds({ terminal: "lukasz-workstation/t60" }, "t60"), false);
+  // A shown replacement has the keyboard, not the pane's own terminal.
+  assert.equal(holds({ terminal: "t5", shown: "t9" }, "t5"), false);
+  assert.equal(holds({ terminal: "t5", shown: "t9" }, "t9"), true);
+  // `agent` names some agent even when the keyboard is elsewhere.
+  assert.equal(holds({ terminal: "t6", agent: "t5" }, "t5"), false);
+  assert.equal(holds({ terminal: null, agent: "t5" }, "t5"), false);
+});
+
+test("flowBlock: each input alone keeps flow from jumping", async () => {
+  const { flowBlock } = await import("../mods/feed/model.js");
+  const ok = { flow: true, asking: false, noting: false, typing: false, active: true, focused: { terminal: "t5" }, from: "t5", status: "working", userSentSince: true, draft: false };
+  assert.equal(flowBlock(ok), null);
+  const cases = [
+    [{ flow: false }, "off"], [{ asking: true }, "asking"], [{ noting: true }, "noting"], [{ typing: true }, "typing"],
+    [{ active: false }, "inactive"], [{ focused: { terminal: "t6" } }, "switched"], [{ focused: null }, "switched"],
+    [{ status: "blocked" }, "not working"], [{ status: undefined }, "not working"], [{ userSentSince: false }, "no message"],
+    [{ draft: true }, "draft"], [{ draft: null }, "draft"],
+  ];
+  for (const [change, why] of cases) assert.equal(flowBlock({ ...ok, ...change }), why);
+  // alt-d / alt-p: pressed in Feed, on a session in any state.
+  const settle = { ...ok, settle: true, typing: true, status: "idle", userSentSince: false, draft: null };
+  assert.equal(flowBlock(settle), null);
+  for (const [change, why] of cases.slice(0, 3)) assert.equal(flowBlock({ ...settle, ...change }), why);
+  assert.equal(flowBlock({ ...settle, active: false }), "inactive");
+  assert.equal(flowBlock({ ...settle, focused: { terminal: "t6" } }), "switched");
+});
+
+test("flowNext: the first row not working, not the one left, not just settled", async () => {
+  const { flowNext } = await import("../mods/feed/model.js");
+  const shown = [{ address: "a", status: "idle" }, { address: "b", status: "working" }, { address: "c", status: "done" }, { address: "d", status: "idle" }];
+  assert.equal(flowNext(shown, "a").address, "c");
+  assert.equal(flowNext(shown, "a", ["a", "c"]).address, "d");
+  assert.equal(flowNext(shown, "a", ["a", "c", "d"]), undefined);
+});
+
+test("userSentSince: only what a person wrote after the session was opened", async () => {
+  const { userSentSince } = await import("../mods/feed/model.js");
+  const at = Date.parse("2026-12-31T10:00:00.000Z");
+  const entry = (more) => JSON.stringify({ type: "user", origin: { kind: "human" }, timestamp: "2026-12-31T10:00:05.000Z", message: { content: "go on" }, ...more });
+  assert.equal(userSentSince(`cut {"x\n${entry({})}`, at), true);
+  assert.equal(userSentSince(entry({ message: { content: [{ type: "text", text: "see this" }] } }), at), true);
+  for (const no of [
+    { timestamp: "2026-12-31T09:59:59.000Z" },
+    { origin: { kind: "task-notification" }, message: { content: "<task-notification>x" } },
+    { origin: undefined },
+    { isMeta: true },
+    { isSidechain: true },
+    { isCompactSummary: true },
+    { message: { content: [{ type: "tool_result", content: "yes" }] } },
+    { message: { content: '<hc from="t1">do it' } },
+    { message: { content: "  " } },
+    { type: "assistant" },
+  ]) assert.equal(userSentSince(entry(no), at), false, JSON.stringify(no));
+  assert.equal(userSentSince("", at), false);
+});
+
+test("inputDraft: whether Claude Code's input box holds unsent text", async () => {
+  const { inputDraft } = await import("../mods/feed/model.js");
+  const screen = (...box) => ["❯ an earlier message", "working…", "──────────── b (Branch 2) ─", ...box, "────────────", "  main @main"].join("\n");
+  assert.equal(inputDraft(screen("❯\u00a0")), false);
+  assert.equal(inputDraft(screen("❯\u00a0and one more thing")), true);
+  assert.equal(inputDraft(screen("❯ ", "  second line")), true);
+  // No box (a permission dialog, another program), or cut off: not known.
+  assert.equal(inputDraft("Do you want to proceed?\n❯ 1. Yes\n  2. No"), null);
+  assert.equal(inputDraft("────\n❯ typed"), null);
+  assert.equal(inputDraft(""), null);
 });

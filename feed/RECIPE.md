@@ -197,18 +197,28 @@ through the sessions needs no clicks. `alt-f` toggles it (summary shows `flow`),
 remembered in localStorage like density.
 
 - Feed follows only a session it opened (click or Enter) while flow is on, with the status it had.
-- A reply = that session turns `working` within 10 minutes while it still has the keyboard
-  (`focused()` names it: terminal, agent block or shown terminal; a remote address ends in that id).
-  It is looked at every second. Then, after 1.5 s, Feed opens the first row of its list (current
-  order and filters) that is not `working` and not the one just answered, and shows
-  `→ next: <name>` in the summary for 3 s; with nothing left it shows `all done`.
-- It never moves when the session lost the keyboard (you went elsewhere), when one of Feed's fields
-  has the keyboard, while a close waits for its answer or a note is being written, or when the
-  session was already `working` when opened.
-- `alt-d` / `alt-p` on the followed session also move on.
+  A jump moves the keyboard, so keys meant for one session could land in another: when in doubt, Feed
+  stays.
+- A reply = that session turns `working` within 10 minutes while it still has the keyboard, and its
+  Claude Code transcript (read every second meanwhile) has a message a person typed after it was
+  opened: `type: "user"`, `origin.kind: "human"`, text, not meta, not from another agent (`<hc `).
+  So an agent waking by itself (background task, /loop, hook) moves nothing. Other agents (OpenCode,
+  pi, Codex) have no such transcript: flow never leaves them after a reply.
+- Answering a permission prompt or a question of Claude's is a tool result, not a message: no jump.
+- Then, after 1.5 s, it looks again and only then opens the first row of its list (current order
+  and filters) that is not `working` and not the one just answered, showing `→ next: <name>` in the
+  summary for 3 s; with nothing left it shows `all done`.
+- It doesn't move when the keyboard is in another terminal or in one of Feed's fields, the window
+  isn't active, a close waits for its answer or a note is being written, the session stopped working,
+  or its input box holds unsent text (`hc read`, the `❯` box; no box found counts as unsent text, and
+  so does a greyed suggestion in it). Any Feed key, filter change or opened tile cancels a waiting jump.
+- `alt-d` / `alt-p` on the followed session move on at once, past every row they settled.
+- `focused()` can't see a mod's field: it keeps naming the terminal underneath. Feed knows its own
+  fields, not other mods': a jump can still take the keyboard from another panel's text box.
 - No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
   Click the previous tile instead.
-- `flowStep` and `holds` in model.js are the pure parts, with tests.
+- `flowStep`, `flowBlock`, `flowNext`, `userSentSince`, `inputDraft` and `holds` in model.js are the
+  pure parts, with tests.
 
 ## How the transcript is found
 
