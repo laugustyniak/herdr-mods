@@ -4,7 +4,7 @@
 // tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
 // priority, status, none; staying on topic runs prop topics,
 // default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
-// filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
+// filter box add or remove its tokens (s: p: t: st: -status age:; decide: is typed); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-c switches compact and
 // comfortable, alt-z (or a click on a heading) folds groups; working starts folded. alt-m (or
 // ctrl/shift-click) marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
@@ -104,6 +104,8 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
+    // Option letters clicked on a card, by "address reply-time": a new reply has new options.
+    this.letters = new Map();
     this.seen = new Map();
     const p = props() ?? {};
     this.page = p.mode === "page";
@@ -596,7 +598,7 @@ export default class Feed extends View {
       ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx", "reason", "next"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -628,6 +630,10 @@ export default class Feed extends View {
         note: s.note ?? "",
         ctx: s.ctx ?? null,
         next: s.next ?? "",
+        pick: s.pick ?? "",
+        persona: s.persona ?? "",
+        why: s.why ?? "",
+        human: s.human ?? "",
       };
     });
   }
@@ -719,6 +725,33 @@ export default class Feed extends View {
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
   }
 
+  // The reply's options as small letters, the persona's pick outlined, and why. A click only selects
+  // the card and lights the letter: nothing is sent to the session.
+  suggestion(o, r, { pick, line }) {
+    const key = `${r.address} ${r.since}`;
+    const letter = (l) => {
+      const chosen = this.letters.get(key) === l;
+      return div().id(`fd-pick-${r.address}-${l}`).flex_none().w(20).h(20).flex().items_center().justify_center().rounded(5)
+        .text_size(11.5).font_family(MONO).border(1).border_color(l === pick ? o.t.accent : chosen ? o.fg : o.line)
+        .text_color(l === pick ? o.accent : chosen ? o.fg : o.muted).when(chosen, (el) => el.font_bold())
+        .cursor_pointer().hover((el) => el.bg(o.raised))
+        // Neither the press nor the click reaches the card, which would open the session.
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          if (chosen) this.letters.delete(key);
+          else this.letters.set(key, l);
+          this.sel = r.address;
+          if (this.page) this.input.focus();
+          cx.notify();
+        })
+        .child(l);
+    };
+    return h_flex().flex_none().pl(17).h(20).gap(4).items_center()
+      .children(["a", "b", "c"].map(letter))
+      .child(div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
+  }
+
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   row(o, r, sel, now) {
     const on = r === sel;
@@ -775,6 +808,7 @@ export default class Feed extends View {
       .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
         .h(19.5 * Math.min(parts.wrap, Math.max(1, Math.ceil(parts.next.length / perLine)))).overflow_hidden().text_color(o.fg)
         .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
+      .when(Boolean(parts.suggest), (el) => el.child(this.suggestion(o, r, parts.suggest)))
       .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
         .when(!report, (el) => el.italic()).child(report || "…")))
       .when(Boolean(parts.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${parts.note}`)))
@@ -861,6 +895,8 @@ export default class Feed extends View {
       q.noTier.length && `-t:${q.noTier.join(",")}`,
       q.topics.length && `tp:${q.topics.join(",")}`,
       q.noTopics.length && `-tp:${q.noTopics.join(",")}`,
+      q.decide.length && `decide:${q.decide.join(",")}`,
+      q.noDecide.length && `-decide:${q.noDecide.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");

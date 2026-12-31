@@ -48,6 +48,15 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   the end), muted; in page mode the note, and the priority reason on one line.
   Without a `next` label the report is the line. `tileParts` in `model.js` says
   what a card shows, for drawing and for its height alike.
+- Persona suggestion (labels written by herdr-decide: `decide.pick` `a|b|c|none`,
+  `decide.reason`, `decide.persona`, `decide.human` `1|0`): under the next line,
+  small `a b c` buttons in both densities, the persona's pick with a 1 px accent
+  border and accent text (no fills), and on the same line, muted,
+  `<persona>: <reason>`; with `decide.human=1` it says "you decide" instead. Shown
+  when there is a pick (`a`, `b` or `c`) or `decide.human=1`; without the labels
+  nothing changes. A click on a letter selects the card and lights the letter (a
+  second click takes it back); it does not open the session and sends nothing.
+  Next step, not built: send the chosen letter to the session.
 - Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
   fades with age: text colour under an hour, halfway to muted under a day,
   then muted (`freshColor`).
@@ -77,7 +86,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   only marks it.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
-  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `st:blocked,idle,done` (`blocked` is "needs you"),
+  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `decide:auto` (a pick
+  and `decide.human=0`) and `decide:human` (`decide.human=1`), typed only, `st:blocked,idle,done` (`blocked` is "needs you"),
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
