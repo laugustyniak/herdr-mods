@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -316,6 +316,51 @@ test("pick: stable per value, hosts and repos land apart, a field's name sets it
 test("mix blends two theme colours, else keeps the first", () => {
   assert.equal(mix("#ff0000", "#00ff00"), "#808000");
   assert.equal(mix("#ff0000ff", undefined), "#ff0000ff");
+});
+
+test("contrast is the WCAG ratio", () => {
+  assert.equal(contrast("#ffffff", "#000000"), 21);
+  assert.equal(contrast("#777777", "#777777"), 1);
+});
+
+// The WCAG hue angle of "#rrggbb", for telling the families apart.
+const hue = (c) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  return ((max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d) * 60 + 360) % 360;
+};
+
+test("shades: three readable shades of one hue on a dark and a light panel", () => {
+  for (const [base, bg] of [["#b5a2ce", "#2c2e31"], ["#458588", "#32302f"], ["#cc241d", "#1d2021"], ["#8250df", "#ffffff"], ["#bad5a2", "#ffffff"]]) {
+    const out = shades(base, bg);
+    assert.equal(new Set(out).size, 3, `${base} on ${bg}: ${out}`);
+    for (const c of out) {
+      assert.ok(contrast(c, bg) >= 4.5, `${c} on ${bg}`);
+      assert.ok(Math.abs(hue(c) - hue(base)) < 4, `${c} is off ${base}`);
+      // Not so pale that the hue is lost.
+      const ch = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+      assert.ok(Math.max(...ch) - Math.min(...ch) >= 50, `${c} from ${base} is washed out`);
+    }
+  }
+});
+
+test("shades: the kinds of the ink theme stay apart in hue", () => {
+  const [ansi2, ansi3, ansi4, ansi5, ansi6] = ["#a6bd91", "#d8be87", "#96b2d7", "#b5a2ce", "#8cbdc3"];
+  const hues = [mix(ansi6, mix(ansi6, ansi2)), ansi5, ansi3, ansi2, ansi4].map((c) => hue(shades(c, "#2c2e31")[1])).sort((a, b) => a - b);
+  for (let i = 1; i < hues.length; i++) assert.ok(hues[i] - hues[i - 1] >= 35, `${hues}`);
+});
+
+test("shades: without the saturation floor the directory stays steel, apart from the done status", () => {
+  const chroma = (c) => { const ch = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return Math.max(...ch) - Math.min(...ch); };
+  for (const c of shades("#96b2d7", "#2c2e31", 0)) {
+    assert.ok(contrast(c, "#2c2e31") >= 4.5, c);
+    assert.ok(chroma("#76a8ff") - chroma(c) >= 40, `${c} reads as done`);
+  }
+});
+
+test("shades keeps a colour it cannot read", () => {
+  assert.deepEqual(shades("#ffffff18", "#000000"), ["#ffffff18"]);
+  assert.deepEqual(shades("#96b2d7", undefined), ["#96b2d7"]);
 });
 
 test("branchLabel names the worktree folder, once when it is the branch", () => {

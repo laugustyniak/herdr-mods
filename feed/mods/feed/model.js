@@ -86,11 +86,42 @@ export function pick(palette, value) {
   return palette[((h ^ (h >>> 16)) >>> 0) % palette.length];
 }
 
-// Halfway between two "#rrggbb" colours: a hue a theme has no slot for (orange).
+const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
+const hex = (channels) => `#${channels.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+// Halfway between two "#rrggbb" colours: a hue a theme has no slot for.
 export function mix(a, b) {
-  const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
   const [x, y] = [rgb(a), rgb(b)];
-  return x && y ? `#${x.map((v, i) => Math.round((v + y[i]) / 2).toString(16).padStart(2, "0")).join("")}` : a;
+  return x && y ? hex(x.map((v, i) => (v + y[i]) / 2)) : a;
+}
+
+const luminance = (c) => rgb(c).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+
+// The WCAG contrast ratio of two "#rrggbb" colours, 1..21.
+export function contrast(a, b) {
+  const [lo, hi] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Three shades of one colour's hue, lighter on a dark background (darker on a light one), all at
+// least 4.5:1 against it. Saturation has a floor, so pastel themes keep the hues apart (0: none).
+export function shades(base, bg, floor = 0.6) {
+  if (![base, bg].every((c) => /^#[0-9a-f]{6}$/i.test(c ?? ""))) return [base];
+  const [r, g, b] = rgb(base).map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const l = (max + min) / 2;
+  const s = Math.max(floor, d ? d / (1 - Math.abs(2 * l - 1)) : 0);
+  const h = !d ? 0 : max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const at = (light) => hex([0, 8, 4].map((n) => {
+    const k = (n + h * 2) % 12;
+    return 255 * (light - s * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  }));
+  const way = luminance(bg) < 0.18 ? 1 : -1;
+  // Short of the pale end, where hues look alike, but never where it cannot be read.
+  let start = way > 0 ? Math.min(l - 0.12, 0.6) : Math.max(l + 0.12, 0.4);
+  while (contrast(at(start), bg) < 4.5 && start > 0.02 && start < 0.98) start += 0.01 * way;
+  return [0, 1, 2].map((i) => at(start + i * 0.0675 * way));
 }
 
 // The branch, and in a linked worktree its folder ("wt"), said once when the folder is the branch.

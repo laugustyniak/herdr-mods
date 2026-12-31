@@ -25,7 +25,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -586,11 +586,11 @@ export default class Feed extends View {
     return 90 + Math.max(1, Math.ceil(r.text.length / perLine)) * 20;
   }
 
-  // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each takes
-  // its text colour from its value, so the same host or space always looks the same.
+  // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each kind has
+  // its own hue and its value picks the shade, so the same host or space always looks the same.
   where(o, r) {
-    // Salted by the field: a space and a repo of one name don't have to look alike.
-    const tint = (field, value) => pick(o.places, `${field}:${value}`);
+    // Salted by the kind: with it the three hosts in use land on three shades.
+    const hue = (kind, value) => pick(o.places[kind], `${kind}:${value}`);
     // About how many characters of 11.5px mono the second line holds.
     const room = Math.max(30, Math.floor((this.width - 80) / 7));
     const branch = midCut(branchLabel(r.branch, r.tree), Math.ceil(room * 0.6));
@@ -598,14 +598,14 @@ export default class Feed extends View {
     return v_flex().pl(17).gap(1).text_size(11.5)
       .child(
         h_flex().gap(8).items_center()
-          .child(div().flex_none().font_medium().text_color(tint("host", r.host)).child(r.host))
-          .child(div().min_w(0).truncate().font_medium().text_color(tint("repo", r.repo)).child(r.repo))
-          .child(div().min_w(0).truncate().text_color(tint("space", r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
+          .child(div().flex_none().font_medium().text_color(hue("host", r.host)).child(r.host))
+          .child(div().min_w(0).truncate().font_medium().text_color(hue("repo", r.repo)).child(r.repo))
+          .child(div().min_w(0).truncate().text_color(hue("space", r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
       )
       .child(
         h_flex().gap(8).items_center()
-          .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(tint("repo", r.repo)).child(branch)))
-          .child(div().min_w(0).truncate().text_color(tint("repo", r.repo)).child(dir)),
+          .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(hue("branch", branchLabel(r.branch, r.tree))).child(branch)))
+          .child(div().min_w(0).truncate().text_color(hue("dir", r.cwd)).child(dir)),
       );
   }
 
@@ -654,10 +654,14 @@ export default class Feed extends View {
 
   render() {
     const t = theme();
+    // Shades of one theme hue per kind, readable on the panel and on the selected row (the lighter of the two).
+    const places = Object.fromEntries(Object.entries({ host: mix(t.ansi6, mix(t.ansi6, t.ansi2)), space: t.ansi5,
+      repo: t.ansi3, branch: t.ansi2, dir: t.ansi4 }).map(([kind, base]) =>
+      // The directory keeps the theme's own saturation: steel, not the blue of the "done" status.
+      [kind, shades(base, t.raised ?? t.popover, kind === "dir" ? 0 : undefined)]));
     const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
-      // Five hues apart from each other, for where a session runs.
-      places: [t.ansi2, t.ansi5, t.ansi6, mix(t.ansi1, t.ansi3), t.foreground] };
+      places };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;
