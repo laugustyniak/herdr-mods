@@ -208,6 +208,24 @@ export function matches(r, filter) {
   });
 }
 
+// Saved views (prop views replaces them): a filter box text, a sort and a grouping.
+const VIEWS = [
+  { name: "all" },
+  { name: "decide", filter: "st:blocked p:1,2" },
+  { name: "cleanup", filter: "st:idle,done age:>1d", sort: "oldest" },
+  { name: "here", filter: "s:. -working" },
+];
+
+// The views with every field filled: no sort or group, or one not known here, is the mode's own.
+export function viewsOf(list, sorts, groupings, group) {
+  return (Array.isArray(list) && list.length ? list : VIEWS).map((v, i) => ({
+    name: String(v?.name || `view ${i + 1}`),
+    filter: String(v?.filter ?? ""),
+    sort: sorts.includes(v?.sort) ? v.sort : sorts[0],
+    group: groupings.includes(v?.group) ? v.group : group,
+  }));
+}
+
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
 export function indexOf(rows, address, was = 0) {
   const i = rows.findIndex((r) => r.address === address);

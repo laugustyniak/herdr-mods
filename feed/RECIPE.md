@@ -36,6 +36,13 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - A chip adds or removes its token in the box, so the box is the only filter
   state. Each chip shows how many rows it would match with the other filters
   as they are (its token in place of its kind's). "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
+- `alt-v` cycles the saved views; a view sets the filter text, sort and grouping,
+  and its name leads the summary while all three still match. Built in: all
+  (nothing filtered), decide (`st:blocked p:1,2`), cleanup (`st:idle,done
+  age:>1d`, oldest first), here (`s:. -working`). Prop `views`, an array of
+  `{name, filter, sort, group}`, replaces them; `sort` is `triage` (page),
+  `prio`, `recent`, `oldest` or `status`; left out or unknown, sort and group
+  are the mode's own.
 - `ctrl-s` cycles the sort: priority (P1 first, unrated last), newest reply,
   oldest reply (unknown last), status (needs you, done, idle, working); ties
   newest first. The page starts with, and also cycles through, triage.
@@ -111,6 +118,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

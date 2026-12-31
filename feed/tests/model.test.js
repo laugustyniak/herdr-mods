@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -252,4 +252,23 @@ test("groups by worktree, issue, topic", () => {
   assert.deepEqual(keys("worktree"), ["m/feat-1", "m"]);
   assert.deepEqual(keys("issue"), ["m #1", "no issue"]);
   assert.deepEqual(keys("topic"), ["billing", "no topic"]);
+});
+
+test("viewsOf: built-ins, a prop replaces them, unknown sort and group fall back", () => {
+  const sorts = ["prio", "oldest"], groupings = ["repo", "none"];
+  const built = viewsOf(undefined, sorts, groupings, "repo");
+  assert.deepEqual(built.map((v) => v.name), ["all", "decide", "cleanup", "here"]);
+  assert.deepEqual(built[0], { name: "all", filter: "", sort: "prio", group: "repo" });
+  assert.equal(built[2].sort, "oldest");
+  const own = viewsOf([{ name: "x", filter: "p:1", sort: "triage", group: "nope" }, {}], sorts, groupings, "none");
+  assert.deepEqual(own, [{ name: "x", filter: "p:1", sort: "prio", group: "none" }, { name: "view 2", filter: "", sort: "prio", group: "none" }]);
+  // What the built-ins let through.
+  const rows = [
+    { address: "a", status: "blocked", prio: 1, since: NOW, spaceId: "s2" },
+    { address: "b", status: "idle", prio: 3, since: NOW - 2 * 86400_000, spaceId: "s2" },
+    { address: "c", status: "working", prio: 2, since: NOW, spaceId: "s1" },
+    { address: "d", status: "done", prio: null, since: NOW, spaceId: "s1" },
+  ];
+  const got = (name) => select(rows, built.find((v) => v.name === name).filter, { here: "s1", now: NOW }).map((r) => r.address).join("");
+  assert.deepEqual(["decide", "cleanup", "here"].map(got), ["a", "b", "d"]);
 });

@@ -3,7 +3,8 @@
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
 // tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
 // priority, status, none; topic runs prop topics, default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
-// filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working.
+// filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
+// alt-v the next saved view (all, decide, cleanup, here; prop views).
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
@@ -19,7 +20,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -83,6 +84,9 @@ export default class Feed extends View {
     this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
     this.by = this.sorts[0];
     this.group = this.page ? "none" : "repo";
+    this.views = viewsOf(p.views, this.sorts, GROUPS, this.group);
+    // The view last applied; alt-v goes on from it.
+    this.view = this.views.findIndex((v) => this.inView(v));
     this.width = 800;
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
@@ -172,6 +176,20 @@ export default class Feed extends View {
     if (current && !current.closed) current.poll(current.cx);
   }
 
+  inView(v) {
+    return Boolean(v) && v.filter === this.filter && v.sort === this.by && v.group === this.group;
+  }
+
+  nextView() {
+    if (this.noting) this.endNote();
+    this.view = (this.view + 1) % this.views.length;
+    const v = this.views[this.view];
+    this.input.set_value(v.filter);
+    this.setFilter(v.filter);
+    this.by = v.sort;
+    this.setGroup(v.group);
+  }
+
   // A chip or its key: its token goes into the filter box or out of it.
   chip(token) {
     if (this.noting) this.endNote();
@@ -186,6 +204,7 @@ export default class Feed extends View {
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
     else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
+    else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
     else if (c === "done" && this.page && sel) this.mark(sel, `triage.done=${dayISO(Date.now())}`);
@@ -561,10 +580,10 @@ export default class Feed extends View {
     ].filter(Boolean).join(" ");
     const summary = this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [`${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-s here   alt-w −working   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
