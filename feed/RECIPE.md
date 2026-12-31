@@ -67,8 +67,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - `alt-m` marks or unmarks the selected row (so does ctrl- or shift-click),
   `alt-a` marks all shown, `alt-u` clears. A marked row has a `✓` and an accent
   outline; the summary says "N marked", and how many of them the filter hides.
-  Priority, done and snooze apply to all marked rows, else to the selected one;
-  done and snooze then clear the marks. A note stays on one row.
+  Priority, done, snooze and close apply to the marked rows that are shown (none
+  when all marks are hidden), with no marks to the selected one; priority, done
+  and snooze then clear the marks. A note stays on one row.
 - `alt-x` asks to close the marked sessions, else the selected one: the list
   gives way to their names, repos, spaces and status, with a warning line when
   any is working or needs you. Only Enter in the filter box or the Close button

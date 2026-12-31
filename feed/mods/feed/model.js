@@ -258,10 +258,10 @@ export function viewsOf(list, sorts, groupings, group) {
   }));
 }
 
-// What a key acts on: the marked rows, or the selected one when none is marked.
-export function targetsOf(rows, marks, selected) {
-  const marked = rows.filter((r) => marks.has(r.address));
-  return marked.length ? marked : selected ? [selected] : [];
+// What a key acts on: the marked rows among those shown, or the selected one when none is marked.
+// A row the filter hides is never acted on.
+export function targetsOf(shown, marks, selected) {
+  return marks.size ? shown.filter((r) => marks.has(r.address)) : selected ? [selected] : [];
 }
 
 // A session whose end would lose something: it is working, or it waits for you.

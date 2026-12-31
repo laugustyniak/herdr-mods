@@ -273,13 +273,14 @@ test("viewsOf: built-ins, a prop replaces them, unknown sort and group fall back
   assert.deepEqual(["decide", "cleanup", "here"].map(got), ["a", "b", "d"]);
 });
 
-test("targetsOf: the marked rows, else the selected one", () => {
-  const rows = [{ address: "a" }, { address: "b" }, { address: "c" }];
-  const got = (marks, sel) => targetsOf(rows, new Set(marks), sel).map((r) => r.address).join("");
-  assert.equal(got([], rows[1]), "b");
-  assert.equal(got(["c", "a"], rows[1]), "ac");
-  assert.equal(got(["gone"], rows[1]), "b");
-  assert.equal(got(["a"], undefined), "a");
+test("targetsOf: the marked rows among the shown, else the selected one", () => {
+  const shown = [{ address: "a" }, { address: "b" }, { address: "c" }];
+  const got = (marks, sel) => targetsOf(shown, new Set(marks), sel).map((r) => r.address).join("");
+  assert.equal(got([], shown[1]), "b");
+  assert.equal(got(["c", "a"], shown[1]), "ac");
+  assert.equal(got(["a", "hidden"], shown[1]), "a");
+  // Marks all hidden: nothing, never the selected row in their place.
+  assert.equal(got(["hidden"], shown[1]), "");
   assert.equal(got([], undefined), "");
 });
 

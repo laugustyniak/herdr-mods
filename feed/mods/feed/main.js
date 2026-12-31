@@ -5,7 +5,8 @@
 // priority, status, none; topic runs prop topics, default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
-// marks rows, alt-a all shown, alt-u none; priority, done and snooze then act on the marked ones.
+// marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
+// rows that are shown.
 // alt-x closes their sessions, after a list of them is confirmed (Enter in the filter box, or the
 // button); anything else, or 15 s, drops the question.
 //
@@ -224,7 +225,7 @@ export default class Feed extends View {
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
-    const targets = targetsOf(this.rows(), this.marks, sel);
+    const targets = targetsOf(this.shown ?? [], this.marks, sel);
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
     else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
@@ -235,7 +236,7 @@ export default class Feed extends View {
     else if (c === "mark" && sel) this.toggleMark(sel.address);
     else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
     else if (c === "unmark") this.marks.clear();
-    // Hidden rows must not stay marked for the next key, so done and snooze clear the marks.
+    // A bulk change clears the marks, so the next key is about the selected row again.
     else if ((c === "done" || c === "snooze") && this.page && targets.length) {
       this.label(targets, `triage.${c}=${dayISO(Date.now(), c === "snooze" ? 1 : 0)}`);
       this.marks.clear();
@@ -246,6 +247,7 @@ export default class Feed extends View {
     else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
       const addrs = targets.map((r) => r.address);
+      this.marks.clear();
       setPrio(addrs, p).catch(() => {}).then(() => Promise.all(addrs.map((a) => this.refresh(a)))).then(() => this.cx.notify());
     }
     this.cx.notify();
