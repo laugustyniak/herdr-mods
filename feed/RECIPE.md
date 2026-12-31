@@ -58,9 +58,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   main checkout. Issue groups are `repo #n` from the first GitHub issue/PR URL,
   `#n` or `feat/12-x`-like name in the branch, tab, short name, then the agent's
   text (`issueOf`); else "no issue". Topic groups are the `topic` label, else
-  "no topic"; choosing them while no row has a topic runs prop `topics` (shell
-  command, `zsh -lc`, default `herdr-prio --topics`, which writes
-  `topic=<name>`), one at a time, not again after it succeeded.
+  "no topic". While no row has a topic, staying on this grouping for 1.5 s
+  (checked by the 5 s poll, so cycling past runs nothing) or picking a view that
+  uses it runs prop `topics` (shell command, `zsh -lc`, default `herdr-prio
+  --topics`, which writes `topic=<name>`), one at a time and at most once per 10
+  minutes.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
   the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.

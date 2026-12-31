@@ -2,7 +2,8 @@
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
 // tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
-// priority, status, none; topic runs prop topics, default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
+// priority, status, none; staying on topic runs prop topics,
+// default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
 // marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
@@ -24,7 +25,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -50,9 +51,9 @@ let current = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
-// The topics command: one run at a time, not again once it has succeeded.
+// The topics command: one run at a time, and when it was last tried.
 let tagging = false;
-let tagged = false;
+let tagTried = 0;
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + Math.round(alpha * 255).toString(16).padStart(2, "0") : color);
@@ -182,18 +183,18 @@ export default class Feed extends View {
 
   setGroup(group) {
     this.group = group;
-    if (group === "topic" && !this.rows().some((r) => r.topic)) this.tagTopics();
+    this.groupedAt = Date.now();
   }
 
   // Writes the `topic` labels (prop topics, else herdr-prio --topics), in the background.
   async tagTopics() {
-    if (tagging || tagged) return;
+    if (!dueTopics({ group: this.group, since: this.groupedAt, rows: this.rows(), running: tagging, tried: tagTried }, Date.now())) return;
     tagging = true;
+    tagTried = Date.now();
     notify({ title: "Topics", body: "Tagging sessions...", timeout: 3000 });
     const r = await exec("zsh", ["-lc", props()?.topics || `${PRIO} --topics`], { timeout: 600000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
     tagging = false;
-    tagged = r.code === 0;
-    if (!tagged) return notify({ title: "Topics failed", body: r.stderr.trim().slice(-300), level: "error" });
+    if (r.code !== 0) return notify({ title: "Topics failed", body: r.stderr.trim().slice(-300), level: "error" });
     // Labels of loaded rows are read again by the next round.
     if (current && !current.closed) current.poll(current.cx);
   }
@@ -210,6 +211,9 @@ export default class Feed extends View {
     this.setFilter(v.filter);
     this.by = v.sort;
     this.setGroup(v.group);
+    // A view is chosen, not passed through: no waiting.
+    this.groupedAt = 0;
+    this.tagTopics();
   }
 
   // A chip or its key: its token goes into the filter box or out of it.
@@ -464,6 +468,7 @@ export default class Feed extends View {
   // Refreshes every agent, a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
+    if (!this.closed) this.tagTopics();
     if (this.asking) {
       this.ask("expire");
       if (!this.asking) cx.notify();

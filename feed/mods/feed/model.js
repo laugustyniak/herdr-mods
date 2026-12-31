@@ -258,6 +258,12 @@ export function viewsOf(list, sorts, groupings, group) {
   }));
 }
 
+// Whether to run the topics command now: the list has stayed grouped by topic (1.5 s, so cycling
+// past does nothing), no row has a topic, and the last try is over 10 minutes old.
+export function dueTopics({ group, since, rows, running, tried }, now) {
+  return group === "topic" && now - since >= 1500 && !running && now - tried >= 600000 && !rows.some((r) => r.topic);
+}
+
 // What a key acts on: the marked rows among those shown, or the selected one when none is marked.
 // A row the filter hides is never acted on.
 export function targetsOf(shown, marks, selected) {

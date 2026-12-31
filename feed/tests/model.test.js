@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS, dueTopics } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -359,4 +359,14 @@ test("closeStep: one that became busy since the list was shown is asked about ag
   assert.equal(closeStep(again.asking, "confirm", now, 9500).close.length, 2);
   // Busy already when asked: warned then, so one answer is enough.
   assert.equal(closeStep(asked(now), "confirm", now, 2000).close.length, 2);
+});
+
+test("dueTopics: stayed on topic grouping, no row has one, not running, one try per 10 min", () => {
+  const due = (x) => dueTopics({ group: "topic", since: 1000, running: false, tried: 0, rows: [{}], ...x }, x.now ?? 1_000_000);
+  assert.ok(due({}));
+  assert.ok(!due({ group: "repo" }));
+  assert.ok(!due({ now: 2000, tried: -1e6 }) && due({ now: 2500, tried: -1e6 }));
+  assert.ok(!due({ running: true }));
+  assert.ok(!due({ rows: [{}, { topic: "billing" }] }));
+  assert.ok(!due({ tried: 500_000 }) && due({ tried: 400_000 }));
 });
