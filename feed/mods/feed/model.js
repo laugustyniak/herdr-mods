@@ -226,6 +226,12 @@ export function viewsOf(list, sorts, groupings, group) {
   }));
 }
 
+// What a key acts on: the marked rows, or the selected one when none is marked.
+export function targetsOf(rows, marks, selected) {
+  const marked = rows.filter((r) => marks.has(r.address));
+  return marked.length ? marked : selected ? [selected] : [];
+}
+
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
 export function indexOf(rows, address, was = 0) {
   const i = rows.findIndex((r) => r.address === address);

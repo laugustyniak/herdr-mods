@@ -59,6 +59,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - `alt-1`..`alt-4` set the selected agent's priority, `alt-0` hands it back to
   the model (`setPrio` of `prio.js`, a verbatim copy of the one in my-agents).
   They live in keys.json (`mod:feed`) so typing digits still filters.
+- `alt-m` marks or unmarks the selected row (so does ctrl- or shift-click),
+  `alt-a` marks all shown, `alt-u` clears. A marked row has a `✓` and an accent
+  outline; the summary says "N marked", and how many of them the filter hides.
+  Priority, done and snooze apply to all marked rows, else to the selected one;
+  done and snooze then clear the marks. A note stays on one row.
 - Reply time is `status_ms` of `hc get <addr> --json`.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
@@ -118,6 +123,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`).
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

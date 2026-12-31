@@ -4,7 +4,8 @@
 // tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
 // priority, status, none; topic runs prop topics, default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
-// alt-v the next saved view (all, decide, cleanup, here; prop views).
+// alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
+// marks rows, alt-a all shown, alt-u none; priority, done and snooze then act on the marked ones.
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
@@ -20,7 +21,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -79,6 +80,8 @@ export default class Feed extends View {
     // The chosen agent by address (rows move when a poll reorders them); at is its place in the list.
     this.sel = null;
     this.at = 0;
+    // Addresses of the marked rows.
+    this.marks = new Set();
     const p = props() ?? {};
     this.page = p.mode === "page";
     this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
@@ -201,29 +204,45 @@ export default class Feed extends View {
 
   command(c) {
     const sel = this.chosen();
+    const targets = targetsOf(this.rows(), this.marks, sel);
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
     else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
-    else if (c === "done" && this.page && sel) this.mark(sel, `triage.done=${dayISO(Date.now())}`);
-    else if (c === "snooze" && this.page && sel) this.mark(sel, `triage.snooze=${dayISO(Date.now(), 1)}`);
+    else if (c === "mark" && sel) this.toggleMark(sel.address);
+    else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
+    else if (c === "unmark") this.marks.clear();
+    // Hidden rows must not stay marked for the next key, so done and snooze clear the marks.
+    else if ((c === "done" || c === "snooze") && this.page && targets.length) {
+      this.label(targets, `triage.${c}=${dayISO(Date.now(), c === "snooze" ? 1 : 0)}`);
+      this.marks.clear();
+    }
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
     else if (c === "sort") this.by = next(this.sorts, this.by);
-    else if (c.startsWith("prio-") && sel) {
+    else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
-      setPrio([sel.address], p).catch(() => {}).then(() => this.refresh(sel.address)).then(() => this.cx.notify());
+      const addrs = targets.map((r) => r.address);
+      setPrio(addrs, p).catch(() => {}).then(() => Promise.all(addrs.map((a) => this.refresh(a)))).then(() => this.cx.notify());
     }
     this.cx.notify();
   }
 
+  toggleMark(address) {
+    if (!this.marks.delete(address)) this.marks.add(address);
+  }
+
   // Writes a label of the page; a remote agent's too (hc takes the address).
-  async mark(r, kv) {
-    const x = await hc(["label", r.address, kv]).catch((e) => ({ code: 1, stderr: String(e) }));
-    if (x.code !== 0) notify({ title: "Triage", body: x.stderr.trim().slice(-300), level: "error" });
-    await this.refresh(r.address);
+  async label(rows, kv) {
+    const failed = [];
+    for (const r of rows) {
+      const x = await hc(["label", r.address, kv]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (x.code !== 0) failed.push(`${r.name}: ${x.stderr.trim().slice(-200)}`);
+      await this.refresh(r.address);
+    }
+    if (failed.length) notify({ title: "Triage", body: failed.join("\n"), level: "error" });
     this.cx.notify();
   }
 
@@ -242,7 +261,7 @@ export default class Feed extends View {
     const r = this.noted();
     const text = this.input.value().trim();
     this.endNote();
-    if (r && text !== (r.note ?? "")) this.mark(r, `triage.note=${text}`);
+    if (r && text !== (r.note ?? "")) this.label([r], `triage.note=${text}`);
   }
 
   // The filter box gets its filter back.
@@ -493,8 +512,12 @@ export default class Feed extends View {
       .when(on, (el) => el.bg(o.raised))
       .when(!on, (el) => el.hover((el) => el.bg(o.raised)))
       .cursor_pointer()
-      .on_click((_e, cx) => {
-        if (on) return this.go(r);
+      .when(this.marks.has(r.address), (el) => el.border(1).border_color(o.t.accent))
+      .on_click((e, cx) => {
+        const mods = e?.modifiers ?? {};
+        const marking = mods.control || mods.shift || mods.platform;
+        if (marking) this.toggleMark(r.address);
+        else if (on) return this.go(r);
         this.sel = r.address;
         // A click on the page gives it the keyboard, so the arrows and its keys work.
         if (this.page) this.input.focus();
@@ -502,6 +525,7 @@ export default class Feed extends View {
       })
       .child(
         h_flex().gap(9).items_center().text_size(13)
+          .when(this.marks.has(r.address), (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           .child(div().flex_none().w(8).h(8).rounded_full().bg(tone))
           .child(div().flex_none().w(66).font_medium().text_color(tone).child(STATUS[r.status] ?? r.status))
           .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.name))
@@ -530,6 +554,7 @@ export default class Feed extends View {
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;
+    for (const a of this.marks) if (!all.some((r) => r.address === a)) this.marks.delete(a);
     const found = select(all, this.filter, { here, now });
     const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter, CHIPS.map(([token]) => token), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
@@ -578,12 +603,14 @@ export default class Feed extends View {
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");
+    const hidden = [...this.marks].filter((a) => !this.shown.some((r) => r.address === a)).length;
+    const marked = this.marks.size && `${this.marks.size} marked${hidden ? ` (${hidden} not shown)` : ""}`;
     const summary = this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")

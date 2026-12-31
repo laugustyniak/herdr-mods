@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -271,4 +271,14 @@ test("viewsOf: built-ins, a prop replaces them, unknown sort and group fall back
   ];
   const got = (name) => select(rows, built.find((v) => v.name === name).filter, { here: "s1", now: NOW }).map((r) => r.address).join("");
   assert.deepEqual(["decide", "cleanup", "here"].map(got), ["a", "b", "d"]);
+});
+
+test("targetsOf: the marked rows, else the selected one", () => {
+  const rows = [{ address: "a" }, { address: "b" }, { address: "c" }];
+  const got = (marks, sel) => targetsOf(rows, new Set(marks), sel).map((r) => r.address).join("");
+  assert.equal(got([], rows[1]), "b");
+  assert.equal(got(["c", "a"], rows[1]), "ac");
+  assert.equal(got(["gone"], rows[1]), "b");
+  assert.equal(got(["a"], undefined), "a");
+  assert.equal(got([], undefined), "");
 });
