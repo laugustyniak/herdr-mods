@@ -71,6 +71,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
+- "× clear" follows the chips while the box is not empty.
 - Alt-click or right-click on a chip negates it (`-p:1`, `-t:1`, `-s:.`,
   `-done`; `p:-` stays "unrated", `-p:-` is "rated"); the chip reads "¬ P1".
   A token and its negation replace each other. An age has none.

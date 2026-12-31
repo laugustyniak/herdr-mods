@@ -583,6 +583,8 @@ export function cycleAge(filter) {
   return [...words, ...(next ? [next] : [])].join(" ");
 }
 
+export const hasFilter = (filter) => String(filter ?? "").trim() !== "";
+
 // The token that filters the opposite, or null (an age has none). A status is negated as -done.
 export function negate(token) {
   if (token.startsWith("age:")) return null;
