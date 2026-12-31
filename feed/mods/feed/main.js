@@ -126,7 +126,7 @@ export default class Feed extends View {
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
       this.fin.on("focus", own(this.fin));
-      this.fin.on("submit", () => this.saveFocus());
+      this.fin.on("submit", () => (this.asking ? this.confirmClose() : this.saveFocus()));
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
       }).catch(() => {});
@@ -239,10 +239,10 @@ export default class Feed extends View {
     this.cx.notify();
   }
 
-  // Closing is only ever asked for here: the list of what goes, then Enter or the button.
+  // Closing is only ever asked for here: the list of what goes, then Enter or the button. The
+  // keyboard stays where it is: taken from a terminal, the next Enter typed there would confirm.
   askClose(rows) {
     this.asking = { addrs: rows.map((r) => r.address), warned: new Set(rows.filter(busy).map((r) => r.address)) };
-    this.input.focus();
   }
 
   asked() {
