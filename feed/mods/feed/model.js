@@ -68,6 +68,30 @@ export function placeOf(out, cwd = "") {
   return { repo: repoOf(common, cwd), tree: top && own !== common ? repoOf("", top) : null };
 }
 
+// At most max characters, cut in the middle: a path's start and its folder both stay.
+export function midCut(text, max) {
+  if (text.length <= max) return text;
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, max - 1 - tail)}…${text.slice(text.length - tail)}`;
+}
+
+// A home folder of any machine as ~.
+export const tilde = (path) => path.replace(/^(\/(home|Users)\/[^/]+|\/root)(?=\/|$)/, "~");
+
+// The same value picks the same entry, on every run.
+export function pick(palette, value) {
+  let h = 0;
+  for (const c of String(value)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return palette[h % palette.length];
+}
+
+// The branch, and in a linked worktree its folder ("wt"), said once when the folder is the branch.
+export function branchLabel(branch, tree) {
+  if (!tree) return branch ?? "";
+  if (tree === branch?.replaceAll("/", "-")) return `wt ${branch}`;
+  return [`wt ${tree}`, branch].filter(Boolean).join(" · ");
+}
+
 export function ago(ms, now) {
   if (!ms) return "";
   const m = Math.floor((now - ms) / 60000);

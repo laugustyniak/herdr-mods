@@ -15,8 +15,12 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   sort, the grouping and the active filters.
 - One row per agent: a colored dot and status word (needs you, working, done,
   idle), the short name (`short` label, else tab name), the time since its last
-  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below: repo, branch (mono) and
-  space name, muted. Below that: the last 3 sentences the agent wrote, muted.
+  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below, two small lines saying where it runs: host (`local`, else the machine
+  of the address), repo, space / tab; then branch (mono; in a linked worktree
+  `wt <folder>`, once when the folder is the branch) and the directory (`~` for
+  any home, cut in the middle). Host is coloured by its name, repo and branch by
+  the repo, space / tab by the space: a hash picks a text colour from a small
+  palette (no status or priority colours, no fills), the directory is dim. Below that: the last 3 sentences the agent wrote, muted.
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 

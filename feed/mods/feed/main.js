@@ -22,7 +22,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -443,6 +443,7 @@ export default class Feed extends View {
         note: t?.labels?.["triage.note"] ?? "",
         since: s.since || t?.status_ms || 0,
         branch: p?.branch ?? null,
+        cwd: s.cwd ?? cwd,
         repo: s.repo ?? place?.repo ?? null,
         tree: s.tree ?? place?.tree ?? null,
       });
@@ -530,7 +531,7 @@ export default class Feed extends View {
       note: got.labels?.["triage.note"] ?? "",
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "repo", "tree", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -547,6 +548,8 @@ export default class Feed extends View {
         repo: s.repo ?? a.space_name,
         tree: s.tree ?? null,
         branch: s.branch ?? null,
+        host: machineOf(a.address) ?? "local",
+        cwd: s.cwd ?? "",
         text: s.text ?? "",
         since: s.since ?? 0,
         prio: s.prio ?? null,
@@ -564,7 +567,29 @@ export default class Feed extends View {
   // About how tall a row is, for the window the list shows.
   height(r) {
     const perLine = Math.max(40, Math.floor((this.width - 90) / 7));
-    return 72 + Math.max(1, Math.ceil(r.text.length / perLine)) * 20;
+    return 90 + Math.max(1, Math.ceil(r.text.length / perLine)) * 20;
+  }
+
+  // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each takes
+  // its text colour from its value, so the same host or space always looks the same.
+  where(o, r) {
+    const tint = (value) => pick(o.places, value);
+    // About how many characters of 11.5px mono the second line holds.
+    const room = Math.max(30, Math.floor((this.width - 80) / 7));
+    const branch = midCut(branchLabel(r.branch, r.tree), Math.ceil(room * 0.6));
+    const dir = midCut(tilde(r.cwd), Math.max(14, room - branch.length - 2));
+    return v_flex().pl(17).gap(1).text_size(11.5)
+      .child(
+        h_flex().gap(8).items_center()
+          .child(div().flex_none().font_medium().text_color(tint(r.host)).child(r.host))
+          .child(div().min_w(0).truncate().font_medium().text_color(tint(r.repo)).child(r.repo))
+          .child(div().min_w(0).truncate().text_color(tint(r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
+      )
+      .child(
+        h_flex().gap(8).items_center()
+          .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(tint(r.repo)).child(branch)))
+          .child(div().min_w(0).truncate().text_color(o.dim).child(dir)),
+      );
   }
 
   row(o, r, sel, now) {
@@ -604,12 +629,7 @@ export default class Feed extends View {
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
               .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
-      .child(
-        h_flex().gap(8).items_center().pl(17).text_size(12).text_color(o.dim)
-          .child(div().flex_none().font_medium().text_color(o.muted).child(r.repo))
-          .when(Boolean(r.branch), (el) => el.child(div().min_w(0).truncate().font_family(MONO).child(r.branch)))
-          .child(div().flex_none().child(`· ${r.space}`)),
-      )
+      .child(this.where(o, r))
       .child(div().pl(17).text_size(13).line_height(1.5).text_color(r.text ? o.muted : o.dim).when(!r.text, (el) => el.italic()).child(r.text || "…"))
       .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
       .when(this.page && Boolean(r.reason), (el) => el.child(div().pl(17).text_size(12).text_color(o.dim).child(r.reason)));
@@ -618,7 +638,9 @@ export default class Feed extends View {
   render() {
     const t = theme();
     const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
-      fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border };
+      fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
+      // Not the status or priority colours.
+      places: [t.ansi2, t.ansi5, t.ansi10, t.ansi12, t.ansi13].filter(Boolean) };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;

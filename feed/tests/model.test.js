@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, branchLabel } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -289,4 +289,29 @@ test("closeWarning says which sessions about to be closed are working or need yo
   assert.equal(closeWarning(r("working", "idle")), "1 working: closing ends that work.");
   assert.equal(closeWarning(r("blocked", "working", "working")), "2 working, 1 needs you: closing ends that work.");
   assert.deepEqual(["working", "blocked", "idle", "done"].map((status) => busy({ status })), [true, true, false, false]);
+});
+
+test("midCut keeps both ends within the budget", () => {
+  assert.equal(midCut("short", 10), "short");
+  assert.equal(midCut("~/github/herdr/herdr-mods/.worktrees/feat-31", 20), "~/github/h…s/feat-31");
+  assert.equal(midCut("abcdef", 5), "ab…ef");
+});
+
+test("tilde shortens any machine's home", () => {
+  assert.deepEqual(["/home/u/a", "/Users/u", "/root/x", "/srv/home/u", "/rooted", ""].map(tilde), ["~/a", "~", "~/x", "/srv/home/u", "/rooted", ""]);
+});
+
+test("pick: the same value always gets the same colour, values spread over the palette", () => {
+  const palette = ["a", "b", "c", "d", "e"];
+  assert.equal(pick(palette, "asus-ascent"), pick(palette, "asus-ascent"));
+  assert.ok(new Set(["local", "asus-ascent", "macbook-pro", "herdr", "ai-tax", "tax", "work", "juddges"].map((v) => pick(palette, v))).size >= 3);
+  assert.ok(palette.includes(pick(palette, "")));
+});
+
+test("branchLabel names the worktree folder, once when it is the branch", () => {
+  assert.equal(branchLabel("main", null), "main");
+  assert.equal(branchLabel("feat/1-x", "feat-1-x"), "wt feat/1-x");
+  assert.equal(branchLabel("feat/1-x", "review"), "wt review · feat/1-x");
+  assert.equal(branchLabel(null, "review"), "wt review");
+  assert.equal(branchLabel(null, null), "");
 });
