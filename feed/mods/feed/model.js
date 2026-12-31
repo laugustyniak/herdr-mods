@@ -142,8 +142,9 @@ export function freshColor(since, now, [fresh, today, old]) {
   return age < 3600000 ? fresh : age < 86400000 ? today : old;
 }
 
-// The hue of a "#rrggbb" colour in degrees (0 for a grey).
+// The hue of a "#rrggbb" colour in degrees (0 for a grey), null for anything else.
 export function hueOf(color) {
+  if (!rgb(color)) return null;
   const [r, g, b] = rgb(color).map((v) => v / 255);
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
   return !d ? 0 : 60 * (max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) % 360;
@@ -159,7 +160,7 @@ export const fromHue = (h) => hsl(h, 0.6, 0.7);
 
 // n hues one after another, each as far round the circle as it can get from the taken ones.
 export function farHues(taken, n) {
-  const all = [...taken];
+  const all = taken.filter((h) => h !== null);
   const room = (h) => Math.min(360, ...all.map((t) => Math.min(Math.abs(h - t), 360 - Math.abs(h - t))));
   return Array.from({ length: n }, () => {
     let best = 0;
@@ -530,6 +531,9 @@ const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
 const CHIP_KEYS = { "s:.": "alt-s", "-working": "alt-w" };
+
+// What a chip reads; "−work" negated is just the working ones.
+export const chipLabel = (token, label, not) => (!not ? label : token === "-working" ? "working" : `¬ ${label}`);
 
 // What a chip's hover says.
 export function chipTip(token) {
