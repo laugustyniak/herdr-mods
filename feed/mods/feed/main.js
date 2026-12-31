@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -51,7 +51,7 @@ const CHIP_GROUPS = [
   // One chip for the ages: it shows the one set, and a click goes on to the next.
   [["age:>1h", ">1h"]],
 ];
-const CHIPS = CHIP_GROUPS.flat();
+const TOPIC_CHIPS = 4;
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
@@ -663,11 +663,11 @@ export default class Feed extends View {
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   // Filter chips, each in the colour of what it filters; text and border only, never filled. On: the
   // hue on text and border. Off: muted with a dot of the hue. One that would show nothing is dimmed.
-  chipRow(o, counts) {
+  chipRow(o, groups, list, counts) {
     const hues = { prio: [1, 2, 3, 4].map((p) => readable(prioColor(o.t, p), o.selected, o.fg)), status: o.tones,
       here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
     const chip = ([token, label]) => {
-      const i = CHIPS.findIndex(([t]) => t === token);
+      const i = list.findIndex(([t]) => t === token);
       const age = token.startsWith("age:");
       if (age) [token, label] = [ageToken(this.filter) ?? token, (ageToken(this.filter) ?? token).slice(4)];
       const other = negate(token);
@@ -691,7 +691,7 @@ export default class Feed extends View {
           })
           .on_mouse_down("right", () => other && (this.chip(other), this.input.focus())));
     };
-    const chips = CHIP_GROUPS.flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
+    const chips = groups.filter((g) => g.length).flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
     if (hasFilter(this.filter))
       chips.push(div().id("fd-chip-clear").flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
         .border(1).border_color(o.line).text_color(o.fg).hover((el) => el.border_color(o.muted))
@@ -778,9 +778,13 @@ export default class Feed extends View {
     const here = focused()?.space;
     for (const a of this.marks) if (!all.some((r) => r.address === a)) this.marks.delete(a);
     const found = select(all, this.filter, { here, now });
+    const pool = this.page ? live(all, dayISO(now)) : all;
+    // The fixed chips, then the most used topics.
+    const chipGroups = [...CHIP_GROUPS, topTopics(pool, TOPIC_CHIPS).map(([slug, name]) => [`tp:${slug}`, name])];
+    const chips = chipGroups.flat();
     // A negated chip counts what it leaves.
-    const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter,
-      CHIPS.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
+    const counts = chipCounts(pool, this.filter,
+      chips.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
     this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()) });
     // Folded rows are not shown: no key moves to, marks or closes them.
@@ -823,6 +827,8 @@ export default class Feed extends View {
       q.noSpaces.length && `-s:${q.noSpaces.join(",")}`,
       q.noPrio.length && `-p:${q.noPrio.join(",")}`,
       q.noTier.length && `-t:${q.noTier.join(",")}`,
+      q.topics.length && `tp:${q.topics.join(",")}`,
+      q.noTopics.length && `-tp:${q.noTopics.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");
@@ -865,7 +871,7 @@ export default class Feed extends View {
           .on_click(() => (this.cancelAsk(), this.input.focus()))
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
-      .child(this.chipRow(o, counts))
+      .child(this.chipRow(o, chipGroups, chips, counts))
       .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
       .when(Boolean(this.fin), (el) =>
         el.child(

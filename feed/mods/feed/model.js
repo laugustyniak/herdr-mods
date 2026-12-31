@@ -516,18 +516,32 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
-// The filter box's text -> the tokens (s: p: t: st: -status age:) and the free text left over.
+// A topic as one word of the filter box.
+export const topicSlug = (topic) => String(topic ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean).join("-");
+
+// The n most used topics, as [slug, name]; ties by name.
+export function topTopics(rows, n) {
+  const seen = new Map();
+  for (const { topic } of rows) {
+    const slug = topicSlug(topic);
+    if (slug) seen.set(slug, { name: topic, count: (seen.get(slug)?.count ?? 0) + 1 });
+  }
+  return [...seen].sort(([a, x], [b, y]) => y.count - x.count || a.localeCompare(b)).slice(0, n).map(([slug, { name }]) => [slug, name]);
+}
+
+// The filter box's text -> the tokens (s: p: t: st: tp: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [] };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [], topics: [], noTopics: [] };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, no, key, value] = /^(-?)(s|p|t|st|age):(.*)$/.exec(w) ?? [];
+    const [, no, key, value] = /^(-?)(s|p|t|st|age|tp):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
     if (key === "s") (no ? q.noSpaces : q.spaces).push(...values);
     else if (key === "p") (no ? q.noPrio : q.prio).push(...values.filter((v) => /^[1-4-]$/.test(v)));
     else if (key === "t") (no ? q.noTier : q.tier).push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
+    else if (key === "tp") (no ? q.noTopics : q.topics).push(...values);
     // A status is negated as -done; -st: and -age: mean nothing.
     else if (no) continue;
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
@@ -559,13 +573,15 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
     !q.noSpaces.some((s) => out(r, s)) &&
     !q.noPrio.includes(String(r.prio ?? "-")) &&
     !q.noTier.includes(String(r.tier ?? "-")) &&
+    (!q.topics.length || q.topics.includes(topicSlug(r.topic))) &&
+    !q.noTopics.includes(topicSlug(r.topic)) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
     matches(r, q.text));
 }
 
 // The kind of a chip's token that only one value of counts at a time, if any.
 // Kinds whose values add up share one word (p:1,2); age and space take one chip at a time.
-const UNION = { "p:": "prio", "t:": "tier", "st:": "status", "-p:": "noPrio", "-t:": "noTier" };
+const UNION = { "p:": "prio", "t:": "tier", "st:": "status", "-p:": "noPrio", "-t:": "noTier", "tp:": "topics", "-tp:": "noTopics" };
 const unionOf = (token) => Object.keys(UNION).find((k) => token.startsWith(k));
 const kindOf = (token) => unionOf(token) ?? ["age:", "s:"].find((k) => token.startsWith(k));
 const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);

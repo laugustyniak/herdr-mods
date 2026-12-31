@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -695,4 +695,16 @@ test("cycleAge: over an hour, a day, a week, off; the chip shows the one set", (
 test("hasFilter: anything in the box, spaces aside", () => {
   assert.ok(hasFilter("p:1") && hasFilter(" x "));
   assert.ok(!hasFilter("") && !hasFilter("  "));
+});
+
+test("topics: a name with spaces or commas is one tp: word, through parse, toggle and count", () => {
+  assert.equal(topicSlug(" GapQ paper, v2 "), "gapq-paper-v2");
+  const rows = [{ topic: "gapq paper" }, { topic: "gapq paper" }, { topic: "billing" }, { topic: "" }, {}];
+  assert.deepEqual(topTopics(rows, 4), [["gapq-paper", "gapq paper"], ["billing", "billing"]]);
+  assert.equal(topTopics(rows, 1).length, 1);
+  assert.deepEqual(select(rows, "tp:gapq-paper"), rows.slice(0, 2));
+  assert.deepEqual(select(rows, "-tp:gapq-paper"), rows.slice(2));
+  assert.equal(toggleToken("tp:billing", "tp:gapq-paper"), "tp:billing,gapq-paper");
+  assert.ok(hasToken("tp:billing,gapq-paper", "tp:gapq-paper"));
+  assert.deepEqual(chipCounts(rows, "tp:billing", ["tp:gapq-paper", "tp:billing"], { now: NOW }), [2, 1]);
 });
