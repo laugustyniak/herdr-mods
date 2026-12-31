@@ -745,12 +745,13 @@ export default class Feed extends View {
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
-        if (marking) this.toggleMark(r.address);
-        else if (on) return this.go(r);
         this.sel = r.address;
-        // A click on the page gives it the keyboard, so the arrows and its keys work.
-        if (this.page) this.input.focus();
         cx.notify();
+        // A plain click opens it, as Enter does; the keyboard goes to the agent and stays there.
+        if (!marking) return this.go(r);
+        this.toggleMark(r.address);
+        // Marking on the page gives it the keyboard, so the arrows and its keys work.
+        if (this.page) this.input.focus();
       })
       .child(
         h_flex().gap(9).items_center().text_size(14.5)

@@ -73,6 +73,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   typo in a word of 4-7 letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
   parts too). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
+  One click on a card does what Enter does, and selects it; ctrl- or shift-click
+  only marks it.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
   and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `st:blocked,idle,done` (`blocked` is "needs you"),
@@ -162,7 +164,9 @@ Popup behaviour is unchanged.
   the `triage.note` label and the `prio.reason`.
 - The page is a permanent block beside the terminals, so it never takes the
   keyboard by itself: not on open, not after a blur. A click on the filter box,
-  a row or a chip gives it the keyboard (the popup takes it and keeps it).
+  a chip, or a ctrl/shift-click on a row gives it the keyboard; a plain click on a
+  row opens the agent and leaves the keyboard there (the popup takes it and keeps
+  it while open).
 - `alt-d` sets `triage.done=<today>`, `alt-p` `triage.snooze=<tomorrow>`,
   `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
   Esc cancels), `alt-r` re-ranks. Labels are written with `hc label <addr>`,
