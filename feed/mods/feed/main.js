@@ -31,7 +31,8 @@ import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, inde
 const POLL_MS = 5000;
 const BATCH = 8;
 const LOAD_MS = 12000;
-// The chosen row is kept above LIST_MAX px; rows are drawn past it, to LIST_FILL, as tall panels show more.
+// The chosen row is kept inside the list's measured height (LIST_MAX until it is known); rows are
+// drawn past it, to LIST_FILL, and cut off.
 const LIST_MAX = 640;
 const LIST_FILL = 2000;
 const GAP = 7;
@@ -685,7 +686,7 @@ export default class Feed extends View {
         .border(1).border_color(on ? hue : o.line).text_color(on ? hue : o.muted)
         .tooltip(chipTip(token))
         .when(!on, (el) => el.child(div().flex_none().w(5).h(5).rounded_full().bg(hue)))
-        .child(not ? `¬ ${label}` : label)
+        .child(div().max_w(140).truncate().child(not ? `¬ ${label}` : label))
         .child(div().opacity(0.65).child(String(counts[i])))
         .when(empty, (el) => el.opacity(0.4))
         .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
@@ -810,7 +811,7 @@ export default class Feed extends View {
     const list = listItems(this.sections);
     const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
-    this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, LIST_MAX) : 0;
+    this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
     const heading = (group) =>
       h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11).cursor_pointer()
         .on_click((_e, cx) => {
@@ -856,6 +857,7 @@ export default class Feed extends View {
     return v_flex()
       .id("feed")
       .w_full()
+      .h_full()
       .min_h(0)
       .p(20)
       .gap(14)
@@ -894,7 +896,15 @@ export default class Feed extends View {
         ),
       )
       .child(
-        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(GAP).overflow_hidden()
+        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_1().gap(GAP).overflow_hidden()
+          // The list fills what the panel leaves it; its height is how far the choice may sit.
+          .on_size_change((size, cx) => {
+            const room = size.height / (Number(settings()?.zoom) || 1);
+            if (Math.abs(room - (this.room ?? 0)) > 20) {
+              this.room = room;
+              cx.notify();
+            }
+          })
           .on_scroll_wheel((e, cx) => {
             this.wheel = (this.wheel ?? 0) + (e.delta_lines ? e.delta_lines.y * 40 : e.delta.y);
             while (Math.abs(this.wheel) >= 40 && this.shown.length) {
