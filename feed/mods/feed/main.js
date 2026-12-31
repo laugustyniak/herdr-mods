@@ -271,7 +271,11 @@ export default class Feed extends View {
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
     else if (c === "sort") this.by = next(this.sorts, this.by);
-    else if (c === "fold") folds = foldKey(folds, this.sections ?? [], this.group, sel);
+    else if (c === "fold") {
+      folds = foldKey(folds, this.sections ?? [], this.group, sel);
+      // Folded by hand with the chosen row in it: the choice goes, so the row can.
+      if (sel && this.sections?.some((g) => folds.get(`${this.group}:${g.repo}`) && g.rows.includes(sel))) this.sel = null;
+    }
     else if (c === "density") {
       this.compact = !this.compact;
       localStorage.setItem("density", this.compact ? "compact" : "comfortable");
@@ -799,16 +803,16 @@ export default class Feed extends View {
     const counts = chipCounts(pool, this.filter,
       chips.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
-    this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()) });
+    this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()), selected: this.sel });
+    const list = listItems(this.sections);
     // Folded rows are not shown: no key moves to, marks or closes them.
-    this.shown = this.sections.filter((g) => !g.folded).flatMap((g) => g.rows);
+    this.shown = list.flatMap((x) => (x.row ? [x.row] : []));
     this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
     this.sel = sel?.address ?? null;
 
     // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
     // window starting inside a group keeps that group's heading on top.
-    const list = listItems(this.sections);
     const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
     this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
@@ -816,6 +820,7 @@ export default class Feed extends View {
       h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11).cursor_pointer()
         .on_click((_e, cx) => {
           folds = new Map(folds).set(`${this.group}:${group.repo}`, !group.folded);
+          if (!group.folded && group.rows.some((r) => r.address === this.sel)) this.sel = null;
           cx.notify();
         })
         .child(div().flex_none().text_color(o.muted).child(group.folded ? "▸" : "▾"))

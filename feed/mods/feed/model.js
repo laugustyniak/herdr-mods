@@ -315,15 +315,18 @@ const startsFolded = (by, key) => (by === "none" || by === "status") && key === 
 
 // The groups with their folded state (folds: "grouping:group" -> folded, as set by hand). The flat
 // list has the working ones as a group of their own, on top. Under a filter nothing starts folded
-// (what was searched for is shown); a fold set by hand holds.
-export function sections(rows, by, { folds = new Map(), filtered = false } = {}) {
+// (what was searched for is shown); a fold set by hand holds. A folded group keeps the chosen
+// session (`selected`, an address) in sight: a change of status must not move the choice, and the
+// keys, to another one. Whoever folds by hand drops the choice first.
+export function sections(rows, by, { folds = new Map(), filtered = false, selected = null } = {}) {
   const folded = (key) => folds.get(`${by}:${key}`) ?? (!filtered && startsFolded(by, key));
-  if (by !== "none") return groups(rows, by).map((g) => ({ ...g, folded: folded(g.repo) }));
+  const kept = (list) => list.filter((r) => r.address === selected);
+  if (by !== "none") return groups(rows, by).map((g) => ({ ...g, folded: folded(g.repo), kept: kept(g.rows) }));
   const working = rows.filter((r) => r.status === "working");
   if (filtered || !working.length) return [{ repo: "", rows, folded: false }];
   const rest = rows.filter((r) => r.status !== "working");
   const shut = folded("working");
-  return [{ repo: "working", rows: working, folded: shut }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
+  return [{ repo: "working", rows: working, folded: shut, kept: kept(working) }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
 }
 
 // The fold key: opens every folded group, else folds the chosen row's (flat list: the working one).
@@ -359,7 +362,7 @@ export const justChanged = (seen, address, now) => now - (seen.get(address)?.at 
 export function listItems(groups) {
   return groups.flatMap((group) => [
     ...(group.repo ? [{ group, folded: Boolean(group.folded) }] : []),
-    ...(group.folded ? [] : group.rows.map((row) => ({ row, group }))),
+    ...(group.folded ? group.kept ?? [] : group.rows).map((row) => ({ row, group })),
   ]);
 }
 

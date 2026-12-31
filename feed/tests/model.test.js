@@ -740,3 +740,15 @@ test("screenText drops the status bars a narrow terminal cuts short", () => {
   ]) assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
   assert.equal(screenText("Ask @anna ~5 min before."), "Ask @anna ~5 min before.");
 });
+
+test("sections: a session that starts working stays visible while it is the chosen one", () => {
+  const rows = [{ address: "a", status: "idle" }, { address: "b", status: "working" }, { address: "w", status: "working" }, { address: "c", status: "idle" }];
+  for (const by of ["none", "status"]) {
+    const shown = shownOf(listItems(sections(rows, by, { selected: "b" })));
+    assert.ok(shown.includes("b") && !shown.includes("w"), `${by}: ${shown}`);
+    assert.equal(shown[indexOf(shown.map((address) => ({ address })), "b", 1)], "b");
+  }
+  // One folded by hand earlier keeps it too: only the folding itself may move the choice.
+  const shut = new Map([["none:working", true]]);
+  assert.ok(shownOf(listItems(sections(rows, "none", { folds: shut, selected: "b" }))).includes("b"));
+});
