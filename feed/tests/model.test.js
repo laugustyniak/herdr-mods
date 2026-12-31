@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -679,4 +679,15 @@ test("toggleToken: a token and its negation replace each other", () => {
 
 test("chipCounts counts a negated chip as what it leaves", () => {
   assert.deepEqual(chipCounts(some, "-p:1", ["p:1", "-p:1", "-p:2"], { now: NOW }), [1, 2, 1]);
+});
+
+test("cycleAge: over an hour, a day, a week, off; the chip shows the one set", () => {
+  assert.equal(cycleAge("x"), "x age:>1h");
+  assert.equal(cycleAge("x age:>1h"), "x age:>1d");
+  assert.equal(cycleAge("age:>1d x"), "x age:>7d");
+  assert.equal(cycleAge("x age:>7d"), "x");
+  // One typed by hand is turned off.
+  assert.equal(cycleAge("age:>3d"), "");
+  assert.equal(ageToken("x AGE:>7d"), "age:>7d");
+  assert.equal(ageToken("x"), null);
 });

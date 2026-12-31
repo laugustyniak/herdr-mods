@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipHue, negate, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -48,7 +48,8 @@ const CHIP_GROUPS = [
   [["s:.", "here"], ["t:1", "T1"], ["t:2", "T2"]],
   [["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"]],
   [["st:blocked", "needs you"], ["st:idle", "idle"], ["st:done", "done"], ["-working", "−work"]],
-  [["age:>1d", ">1d"]],
+  // One chip for the ages: it shows the one set, and a click goes on to the next.
+  [["age:>1h", ">1h"]],
 ];
 const CHIPS = CHIP_GROUPS.flat();
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
@@ -233,8 +234,11 @@ export default class Feed extends View {
 
   // A chip or its key: its token goes into the filter box or out of it.
   chip(token) {
+    this.setBox(toggleToken(this.filter, token));
+  }
+
+  setBox(text) {
     if (this.noting) this.endNote();
-    const text = toggleToken(this.filter, token);
     this.input.set_value(text);
     this.setFilter(text);
     this.cx.notify();
@@ -664,6 +668,8 @@ export default class Feed extends View {
       here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
     const chip = ([token, label]) => {
       const i = CHIPS.findIndex(([t]) => t === token);
+      const age = token.startsWith("age:");
+      if (age) [token, label] = [ageToken(this.filter) ?? token, (ageToken(this.filter) ?? token).slice(4)];
       const other = negate(token);
       // Alt-click or right-click turns the chip into its opposite, "¬", and back.
       const not = other !== null && hasToken(this.filter, other);
@@ -677,7 +683,12 @@ export default class Feed extends View {
         .child(div().opacity(0.65).child(String(counts[i])))
         .when(empty, (el) => el.opacity(0.4))
         .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
-          .on_click((e) => (this.chip(other && e?.modifiers?.alt ? other : not ? other : token), this.input.focus()))
+          .on_click((e) => {
+            if (age) this.setBox(cycleAge(this.filter));
+            else this.chip(other && (e?.modifiers?.alt || not) ? other : token);
+            this.cx.notify();
+            this.input.focus();
+          })
           .on_mouse_down("right", () => other && (this.chip(other), this.input.focus())));
     };
     const chips = CHIP_GROUPS.flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
@@ -764,7 +775,7 @@ export default class Feed extends View {
     const found = select(all, this.filter, { here, now });
     // A negated chip counts what it leaves.
     const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter,
-      CHIPS.map(([token]) => (negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
+      CHIPS.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
     this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()) });
     // Folded rows are not shown: no key moves to, marks or closes them.

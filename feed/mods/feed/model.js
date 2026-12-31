@@ -570,6 +570,19 @@ const unionOf = (token) => Object.keys(UNION).find((k) => token.startsWith(k));
 const kindOf = (token) => unionOf(token) ?? ["age:", "s:"].find((k) => token.startsWith(k));
 const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
 
+const AGES = ["age:>1h", "age:>1d", "age:>7d"];
+
+// The age: token in the box, else null.
+export const ageToken = (filter) => String(filter ?? "").toLowerCase().split(/\s+/).findLast((w) => w.startsWith("age:") && parseQuery(w).age) ?? null;
+
+// The box's text after a click on the age chip: >1h, >1d, >7d, off.
+export function cycleAge(filter) {
+  const now = ageToken(filter);
+  const next = now ? AGES[AGES.indexOf(now) + 1 || AGES.length] : AGES[0];
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !w.toLowerCase().startsWith("age:"));
+  return [...words, ...(next ? [next] : [])].join(" ");
+}
+
 // The token that filters the opposite, or null (an age has none). A status is negated as -done.
 export function negate(token) {
   if (token.startsWith("age:")) return null;
