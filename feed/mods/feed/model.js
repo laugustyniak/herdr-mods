@@ -763,7 +763,8 @@ export function flowStep(follow, agents, shown, { now, busy = false } = {}) {
   const a = agents.find((x) => x.address === follow.address);
   if (!a) return { stop: "gone" };
   if (follow.was === "working") return { stop: "working" };
-  if (!a.focused) return { stop: "switched" };
+  // agent.focus is applied after go() returns: a look right after opening finds the keyboard still elsewhere.
+  if (!a.focused) return now - follow.at < 1000 ? null : { stop: "switched" };
   if (now - follow.at > FLOW_WINDOW_MS) return { stop: "late" };
   if (a.status !== "working" || busy) return null;
   const next = flowNext(shown, follow.address);

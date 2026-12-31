@@ -868,6 +868,8 @@ test("flowStep: a reply in the session opened from Feed moves to the first waiti
   const follow = { address: "a", was: "blocked", at: 1000 };
   const live = (status, focused = true) => [{ address: "a", status, focused }];
   assert.deepEqual(flowStep(follow, live("working"), shown, { now: 2000 }), { go: "c" });
+  // Right after opening, the host may not have moved the keyboard there yet.
+  assert.equal(flowStep(follow, live("blocked", false), shown, { now: 1004 }), null);
   // Still waiting: nothing yet.
   assert.equal(flowStep(follow, live("blocked"), shown, { now: 2000 }), null);
   // Moved to another terminal, a field has the keyboard, too late, nothing followed, gone: stop following.
