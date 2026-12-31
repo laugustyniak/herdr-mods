@@ -18,10 +18,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below, two small lines saying where it runs: host (`local`, else the machine
   of the address), repo, space / tab; then branch (mono; in a linked worktree
   `wt <folder>`, once when the folder is the branch) and the directory (`~` for
-  any home, cut in the middle). Host is coloured by its name; repo, branch and
-  directory by the repo; space / tab by the space: a hash of the field and value picks a text
-  colour from five (ansi2, ansi5, ansi6, orange mixed from ansi1 and ansi3, the
-  foreground; no fills). Below that: the last 3 sentences the agent wrote, muted.
+  any home, cut in the middle). Each kind of field has its own hue,
+  text only, no fills: host teal (ansi6 leaning to ansi2), space / tab violet (ansi5), repo amber
+  (ansi3), branch green (ansi2), directory steel blue (ansi4, not saturated: apart from "done"); hue names as in the `ink`
+  theme. A hash of the value picks one of three
+  shades, each at least 4.5:1 against the panel (`shades` in `model.js`). Below that: the last 3 sentences the agent wrote, muted.
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
