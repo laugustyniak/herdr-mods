@@ -778,6 +778,9 @@ export default class Feed extends View {
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
+        // The second click of a double click lands on whatever moved under the cursor: never an open.
+        if (!marking && e?.click_count > 1) return;
+        if (this.noting) this.endNote();
         this.sel = r.address;
         cx.notify();
         // A plain click opens it, as Enter does; the keyboard goes to the agent and stays there.

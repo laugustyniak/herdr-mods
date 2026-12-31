@@ -810,6 +810,11 @@ test("rowHeight: the next line is one line, two on the chosen tile", () => {
 
 const labels = { next: " Say a or b. ", "decide.pick": "b", "decide.reason": "cheapest", "decide.persona": "founder", "decide.human": "0", "decide.conf": "high" };
 
+test("adviceOf: line breaks and runs of space in a label become one space", () => {
+  assert.equal(adviceOf({ next: " a\n b\t c ", "decide.reason": "x\ny" }).next, "a b c");
+  assert.equal(adviceOf({ "decide.reason": "x\ny" }).why, "x y");
+});
+
 test("adviceOf: labels as flat strings; only a, b or c is a pick", () => {
   assert.deepEqual(adviceOf(labels), { next: "Say a or b.", pick: "b", persona: "founder", why: "cheapest", human: "0" });
   assert.deepEqual(adviceOf(undefined), { next: "", pick: "", persona: "", why: "", human: "" });

@@ -316,7 +316,7 @@ export function focusHit(r, words) {
 // What the tile says from the session's labels, as flat strings: `next` (herdr-prio), one sentence
 // on what it needs; decide.* (herdr-decide), the persona's choice among the reply's options.
 export function adviceOf(labels) {
-  const at = (key) => String(labels?.[key] ?? "").trim();
+  const at = (key) => String(labels?.[key] ?? "").replace(/\s+/g, " ").trim();
   return {
     next: at("next"),
     pick: /^[abc]$/.test(at("decide.pick")) ? at("decide.pick") : "",
