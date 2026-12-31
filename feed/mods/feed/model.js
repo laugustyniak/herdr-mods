@@ -166,7 +166,9 @@ export function parseQuery(filter) {
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
       if (n) q.age = n * UNIT[unit];
-    } else if (w[0] === "-" && STATUSES.includes(w.slice(1))) q.not.push(w.slice(1));
+    } else if (w[0] === "-" && STATUSES.some((s) => s.startsWith(w.slice(1)))) {
+      if (STATUSES.includes(w.slice(1))) q.not.push(w.slice(1));
+    }
     else rest.push(word);
   }
   q.text = rest.join(" ");

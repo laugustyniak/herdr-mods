@@ -192,8 +192,13 @@ export default class Feed extends View {
     this.cx.notify();
   }
 
+  // The note goes to the agent it was started on, even if that row left the list meanwhile.
+  noted() {
+    return this.rows().find((r) => r.address === this.noting);
+  }
+
   saveNote() {
-    const r = this.chosen();
+    const r = this.noted();
     const text = this.input.value().trim();
     this.endNote();
     if (r && text !== (r.note ?? "")) this.mark(r, `triage.note=${text}`);
@@ -513,11 +518,11 @@ export default class Feed extends View {
       q.prio.length && `p:${q.prio.join(",")}`,
       q.status.length && `st:${q.status.join(",")}`,
       ...q.not.map((x) => `-${x}`),
-      q.age && this.filter.match(/age:>\S+/i)?.[0],
+      q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");
     const summary = this.noting
-      ? `note for ${sel?.name ?? "?"} · ⏎ save · esc cancel`
+      ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [`${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
       ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`

@@ -138,6 +138,8 @@ test("parseQuery ignores half-typed tokens and keeps unknown -words as text", ()
   }
   assert.deepEqual(parseQuery("st:blo").status, ["blocked"]);
   assert.equal(parseQuery("re-rank -foo").text, "re-rank -foo");
+  // A negation half typed (a status's start) is dropped, not taken as text.
+  assert.deepEqual([parseQuery("-wor").text, parseQuery("-wor").not], ["", []]);
   assert.equal(parseQuery("age:>30m").age, 1800_000);
 });
 
