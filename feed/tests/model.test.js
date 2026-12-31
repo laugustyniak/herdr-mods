@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -460,4 +460,319 @@ test("words with digits match only as written", () => {
   const r = { text: "Release 2025 of api-v12, see ticket 4711a." };
   for (const f of ["2025", "v12", "4711a", "relaese"]) assert.ok(matches(r, f), f);
   for (const f of ["2026", "v13", "4711b", "api-v13"]) assert.ok(!matches(r, f), f);
+});
+
+test("screenText drops the status bars of agents' screens", () => {
+  const bars = [
+    "▣  Build · Claude Opus 5.6 · 32.3s · 229.3 tok/s █",
+    "Build auto · Claude Opus 5.6 Claude Agent · medium",
+    "~/github/org/repo:main        339.6K (79%) · 99.8% cache",
+    "ctrl+p commands",
+    "✓ Server ○ UI Theme Tools Experiments",
+    "✓ Server   ○ UI   Theme   Tools   Experiments",
+    "me@example.com · team Opus 5.6·high ctx 276 078 / 500 000 tok $9.64 43h4m 03:18",
+    "S 143·3h  A 14  M 42/51  mem 26",
+  ];
+  for (const bar of bars) assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+});
+
+test("screenText keeps prose that only sounds like a status bar, and cuts a cursor block", () => {
+  const prose = [
+    "The disk is 79% full.",
+    "That costs 3000 tokens, about $0.02.",
+    "Claude Opus 5.6 wrote the first draft.",
+    "Build · test · deploy are the three steps.",
+    "Press ctrl+p to print.",
+    "The server runs 40 tok/s now.",
+  ];
+  assert.equal(screenText(prose.join("\n")), prose.join("\n"));
+  assert.equal(screenText("It still works. █"), "It still works.");
+  assert.equal(screenText(" ▐▛███▜▌   Claude Code v2"), "Claude Code v2");
+});
+
+// The live colours of the two themes the panel is checked on.
+const THEMES = {
+  ink: { popover: "#1f252d", fg: "#eeeeef", muted: "#96989c", dim: "#65696f", status: ["#f0705f", "#e5c07b", "#76a8ff", "#e58c9a", "#d9be82"] },
+  gruvbox: { popover: "#1d2021", fg: "#ebdbb2", muted: "#a89984", dim: "#665c54", status: ["#fabd2f", "#83a598", "#b8bb26", "#cc241d", "#d79921", "#458588"] },
+};
+const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+test("mix takes a ratio", () => {
+  assert.equal(mix("#000000", "#ffffff", 0.2), "#333333");
+  assert.equal(mix("#000000", "#ffffff"), "#808080");
+});
+
+test("readable lifts a grey to 4.5:1 on the selected card, and leaves a readable one", () => {
+  for (const { popover, fg, muted, dim } of Object.values(THEMES)) {
+    const card = mix(popover, fg, 0.095);
+    for (const c of [muted, dim]) assert.ok(contrast(readable(c, card, fg), card) >= 4.5, c);
+    assert.equal(readable(fg, card, fg), fg);
+  }
+});
+
+test("freshColor: under an hour, under a day, older", () => {
+  const steps = ["new", "today", "old"], now = 100 * 3600000;
+  assert.equal(freshColor(now - 59 * 60000, now, steps), "new");
+  assert.equal(freshColor(now - 3600000, now, steps), "today");
+  assert.equal(freshColor(now - 24 * 3600000, now, steps), "old");
+  assert.equal(freshColor(0, now, steps), "old");
+});
+
+test("farHues keeps every kind away from the status colours and from each other", () => {
+  for (const [name, { status }] of Object.entries(THEMES)) {
+    const avoid = status.map(hueOf);
+    const out = farHues(avoid, 4);
+    for (const [i, h] of out.entries())
+      for (const other of [...avoid, ...out.slice(0, i)]) assert.ok(apart(h, other) >= 30, `${name}: ${h} by ${other}`);
+    // The repo, picked first, is the farthest: well off the working amber and the P2 pill.
+    for (const taken of avoid) assert.ok(apart(out[0], taken) >= 60, `${name}: repo ${out[0]} by ${taken}`);
+  }
+});
+
+test("fromHue makes a colour of that hue", () => {
+  for (const h of [0, 100, 215, 300]) assert.ok(apart(hueOf(fromHue(h)), h) < 2, `${h}: ${fromHue(h)}`);
+});
+
+test("spaceLine leaves out a repo that is the space's name", () => {
+  assert.deepEqual(spaceLine({ repo: "ai-tax", space: "ai-tax", tab: "x" }), { repo: null, place: "ai-tax / x" });
+  assert.deepEqual(spaceLine({ repo: "Herdr", space: "herdr", tab: "" }), { repo: null, place: "herdr" });
+  assert.deepEqual(spaceLine({ repo: "ai-tax", space: "work", tab: "x" }), { repo: "ai-tax", place: "work / x" });
+});
+
+test("clipStart keeps the end, where the question is", () => {
+  assert.equal(clipStart("short", 20), "short");
+  const out = clipStart(`${"word ".repeat(30)}Merge it?`, 40);
+  assert.ok(out.startsWith("…word") && out.endsWith("Merge it?") && out.length <= 40, out);
+});
+
+test("rowHeight counts the report up to 3 lines, the note and the reason", () => {
+  const per = charsPerLine(486);
+  assert.ok(per > 45 && per < 70, `${per}`);
+  const h = (x) => rowHeight({ text: "x", ...x }, per);
+  assert.equal(h({ text: "x".repeat(per * 10) }) - h({}), 2 * 19.5);
+  assert.equal(h({ reason: "why" }) - h({}), 5 + 19);
+  assert.equal(h({ note: "y".repeat(per * 2) }) - h({}), 5 + 2 * 20);
+});
+
+test("rowHeight in compact density: one report line", () => {
+  const per = charsPerLine(486), long = { text: "x".repeat(per * 10) };
+  assert.equal(rowHeight(long, per) - rowHeight(long, per, 1), 2 * 19.5);
+});
+
+const rowsOf = (items) => items.map((i) => (i.row ? i.row.address : `#${i.group.repo}${i.folded ? "+" : ""}`));
+const two2 = [{ repo: "a", rows: [{ address: "1" }, { address: "2" }] }, { repo: "b", rows: [{ address: "3" }] }];
+
+test("listItems: a heading per group, then its rows", () => {
+  assert.deepEqual(rowsOf(listItems(two2)), ["#a", "1", "2", "#b", "3"]);
+  assert.deepEqual(rowsOf(listItems([{ repo: "", rows: two2[0].rows }])), ["1", "2"]);
+});
+
+test("scrollTo keeps the chosen item in sight, with room for the stuck heading", () => {
+  const items = listItems(two2), size = () => 10;
+  assert.equal(scrollTo(items, 0, 2, size, 30), 0);
+  // From a row on, its heading is stuck on top and takes room too.
+  assert.equal(scrollTo(items, 0, 4, size, 30), 3);
+  assert.equal(scrollTo(items, 0, 2, size, 20), 2);
+  // Scrolling up shows the heading above the first row of a group.
+  assert.equal(scrollTo(items, 4, 1, size, 30), 0);
+});
+
+const mixed = [{ address: "w", status: "working" }, { address: "i", status: "idle" }];
+const shownOf = (items) => items.filter((i) => i.row).map((i) => i.row.address);
+const fold = (rows, by, opts) => listItems(sections(rows, by, opts));
+
+test("sections: working folds into one line in the flat list and by status", () => {
+  assert.deepEqual(rowsOf(fold(mixed, "none")), ["#working+", "i"]);
+  assert.deepEqual(rowsOf(fold(mixed, "status")), ["#idle", "i", "#working+"]);
+  assert.deepEqual(shownOf(fold([mixed[1]], "none")), ["i"]);
+});
+
+test("sections: unfolded by hand, or by a filter; other groupings start open", () => {
+  const open = new Map([["none:working", false]]);
+  assert.deepEqual(rowsOf(fold(mixed, "none", { folds: open })), ["#working", "w", "#other", "i"]);
+  assert.deepEqual(rowsOf(fold(mixed, "none", { filtered: true })), ["w", "i"]);
+  assert.deepEqual(shownOf(fold(mixed.map((r) => ({ ...r, repo: "working" })), "repo")), ["w", "i"]);
+  const shut = new Map([["repo:a", true]]);
+  assert.deepEqual(rowsOf(fold([{ address: "1", repo: "a" }], "repo", { folds: shut })), ["#a+"]);
+});
+
+test("foldKey: unfolds everything, else folds the chosen row's group", () => {
+  const next = (folds, by, rows, chosen) => [...foldKey(folds, sections(rows, by, { folds }), by, chosen)];
+  assert.deepEqual(next(new Map(), "none", mixed, mixed[1]), [["none:working", false]]);
+  assert.deepEqual(next(new Map([["none:working", false]]), "none", mixed, mixed[1]), [["none:working", true]]);
+  const rows = [{ address: "1", repo: "a" }, { address: "2", repo: "b" }];
+  assert.deepEqual(next(new Map(), "repo", rows, rows[1]), [["repo:b", true]]);
+});
+
+test("contextOf reads the percentage off the agent's status bar", () => {
+  assert.equal(contextOf("text\n  me · Opus 5.6·high ctx 395 000 / 500 000 tok $9.64"), 79);
+  assert.equal(contextOf("│ ~/repo:main   339.6K (81%) · 99.8% cache │\nctrl+p commands"), 81);
+  assert.equal(contextOf("The disk is 79% full."), null);
+  assert.equal(contextOf("ctx 1 000 / 0 tok"), null);
+  // Only the bars at the bottom count, not one quoted higher up.
+  assert.equal(contextOf(`ctx 1 / 2 tok\n${"line\n".repeat(12)}`), null);
+});
+
+test("rowHeight makes room for the context bar", () => {
+  const per = charsPerLine(486);
+  assert.equal(rowHeight({ text: "x", ctx: 0 }, per) - rowHeight({ text: "x" }, per), 7);
+  assert.equal(rowHeight({ text: "x", ctx: null }, per), rowHeight({ text: "x" }, per));
+});
+
+test("noteStatus marks a change of status, not the first sight of a session", () => {
+  const seen = new Map(), at = (status, now) => noteStatus(seen, [{ address: "a", status }], now);
+  assert.equal(at("working", 1000), false);
+  assert.ok(!justChanged(seen, "a", 1000));
+  assert.equal(at("done", 5000), true);
+  assert.equal(at("done", 6000), false);
+  assert.ok(justChanged(seen, "a", 5000 + HIGHLIGHT_MS - 1));
+  assert.ok(!justChanged(seen, "a", 5000 + HIGHLIGHT_MS));
+  assert.ok(!justChanged(seen, "b", 0));
+});
+
+test("chipHue: each chip the colour of what it filters", () => {
+  const hues = { prio: ["p1", "p2", "p3", "p4"], status: { blocked: "b", working: "w", done: "d", idle: "i" }, here: "h", tier: "t", recent: "r", old: "o" };
+  const of = (token) => chipHue(token, hues);
+  assert.deepEqual(["p:1", "p:4", "p:-"].map(of), ["p1", "p4", "o"]);
+  assert.deepEqual(["st:blocked", "st:done", "st:idle", "-working"].map(of), ["b", "d", "i", "w"]);
+  assert.deepEqual(["s:.", "t:2", "age:>1h", "age:>1d", "tp:x"].map(of), ["h", "t", "r", "o", "o"]);
+});
+
+test("status and tier chips add up like the priorities", () => {
+  assert.equal(toggleToken("st:idle x", "st:done"), "x st:done,idle");
+  assert.equal(toggleToken("st:done,idle", "st:done"), "st:idle");
+  assert.equal(toggleToken("t:1", "t:2"), "t:1,2");
+  assert.ok(hasToken("st:done,idle", "st:idle") && hasToken("t:1,2", "t:2") && !hasToken("t:1", "t:2"));
+  const rows = [{ status: "idle", tier: 1 }, { status: "done", tier: 2 }];
+  assert.deepEqual(chipCounts(rows, "st:idle", ["st:idle", "st:done"], { now: NOW }), [1, 1]);
+  assert.deepEqual(chipCounts(rows, "t:1", ["t:1", "t:2"], { now: NOW }), [1, 1]);
+});
+
+test("negate: each chip token and its opposite", () => {
+  for (const [a, b] of [["p:1", "-p:1"], ["t:2", "-t:2"], ["s:.", "-s:."], ["st:done", "-done"], ["st:working", "-working"]]) {
+    assert.equal(negate(a), b);
+    assert.equal(negate(b), a);
+  }
+  assert.equal(negate("p:-"), "-p:-");
+  assert.equal(negate("age:>1d"), null);
+});
+
+test("negated tokens filter rows out, apart from p:- which is the unrated", () => {
+  const q = parseQuery("-p:1,2 -t:1 -s:tax -p: x");
+  assert.deepEqual([q.noPrio, q.noTier, q.noSpaces, q.prio, q.text], [["1", "2"], ["1"], ["tax"], [], "x"]);
+  const ids = (f, here) => select(some, f, { here, now: NOW }).map((r) => r.address);
+  assert.deepEqual(ids("-p:1"), ["b", "c"]);
+  assert.deepEqual(ids("-p:-"), ["a", "c"]);
+  assert.deepEqual(ids("-s:.", "s2"), ["a"]);
+  assert.deepEqual(ids("-s:."), ["a", "b", "c"]);
+});
+
+test("toggleToken: a token and its negation replace each other", () => {
+  assert.equal(toggleToken("p:1,2", "-p:1"), "p:2 -p:1");
+  assert.equal(toggleToken("p:2 -p:1", "p:1"), "p:1,2");
+  assert.equal(toggleToken("-p:1", "-p:2"), "-p:1,2");
+  assert.equal(toggleToken("-done x", "st:done"), "x st:done");
+  assert.equal(toggleToken("st:done x", "-done"), "x -done");
+  assert.equal(toggleToken("-working", "st:working"), "st:working");
+  assert.equal(toggleToken("s:.", "-s:."), "-s:.");
+  assert.ok(hasToken("-p:1,2", "-p:2") && !hasToken("-p:1", "p:1"));
+});
+
+test("chipCounts counts a negated chip as what it leaves", () => {
+  assert.deepEqual(chipCounts(some, "-p:1", ["p:1", "-p:1", "-p:2"], { now: NOW }), [1, 2, 1]);
+});
+
+test("cycleAge: over an hour, a day, a week, off; the chip shows the one set", () => {
+  assert.equal(cycleAge("x"), "x age:>1h");
+  assert.equal(cycleAge("x age:>1h"), "x age:>1d");
+  assert.equal(cycleAge("age:>1d x"), "x age:>7d");
+  assert.equal(cycleAge("x age:>7d"), "x");
+  // One typed by hand is turned off.
+  assert.equal(cycleAge("age:>3d"), "");
+  assert.equal(ageToken("x AGE:>7d"), "age:>7d");
+  assert.equal(ageToken("x"), null);
+});
+
+test("hasFilter: anything in the box, spaces aside", () => {
+  assert.ok(hasFilter("p:1") && hasFilter(" x "));
+  assert.ok(!hasFilter("") && !hasFilter("  "));
+});
+
+test("topics: a name with spaces or commas is one tp: word, through parse, toggle and count", () => {
+  assert.equal(topicSlug(" GapQ paper, v2 "), "gapq-paper-v2");
+  const rows = [{ topic: "gapq paper" }, { topic: "gapq paper" }, { topic: "billing" }, { topic: "" }, {}];
+  assert.deepEqual(topTopics(rows, 4), [["gapq-paper", "gapq paper"], ["billing", "billing"]]);
+  assert.equal(topTopics(rows, 1).length, 1);
+  assert.deepEqual(select(rows, "tp:gapq-paper"), rows.slice(0, 2));
+  assert.deepEqual(select(rows, "-tp:gapq-paper"), rows.slice(2));
+  assert.equal(toggleToken("tp:billing", "tp:gapq-paper"), "tp:billing,gapq-paper");
+  assert.ok(hasToken("tp:billing,gapq-paper", "tp:gapq-paper"));
+  assert.deepEqual(chipCounts(rows, "tp:billing", ["tp:gapq-paper", "tp:billing"], { now: NOW }), [2, 1]);
+});
+
+test("foldChips: a narrow panel hides the rare ones, never one that is on", () => {
+  const groups = [[["s:.", "here"], ["t:1", "T1"]], [["p:1", "P1"], ["p:3", "P3"]], [["tp:x", "x"]]];
+  const shown = (x) => foldChips(groups, { narrow: true, more: false, filter: "", ...x });
+  assert.deepEqual(shown({}), { groups: [[["s:.", "here"]], [["p:1", "P1"]], []], hidden: 3 });
+  assert.deepEqual(shown({ filter: "-p:3 tp:x" }).groups.flat().map(([t]) => t), ["s:.", "p:1", "p:3", "tp:x"]);
+  assert.deepEqual(shown({ more: true }), { groups, hidden: 3 });
+  assert.deepEqual(shown({ narrow: false }), { groups, hidden: 0 });
+});
+
+test("chipTip: the token, and its key or how to negate it", () => {
+  assert.equal(chipTip("s:."), "s:. · alt-s · alt/right-click: -s:.");
+  assert.equal(chipTip("-working"), "-working · alt-w · alt/right-click: st:working");
+  assert.equal(chipTip("age:>7d"), "age:>7d · click for the next age");
+});
+
+test("sections: a fold set by hand holds under a filter too; the filtered flat list has none", () => {
+  const shut = new Map([["repo:a", true]]);
+  assert.deepEqual(rowsOf(fold([{ address: "1", repo: "a" }], "repo", { folds: shut, filtered: true })), ["#a+"]);
+  const flat = sections(mixed, "none", { filtered: true });
+  assert.deepEqual([...foldKey(new Map(), flat, "none", mixed[0])], []);
+});
+
+test("screenText drops the status bars a narrow terminal cuts short", () => {
+  for (const bar of [
+    "feat/1-x @main ~2 ?2 MERGE-ONLY! #1 PR…",
+    "me@example.com · team Opus 5.6·medium ctx ~49 73…",
+    "S 110  A 27  M 19/27  mem 39 │ me@example.com",
+  ]) assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+  assert.equal(screenText("Ask @anna ~5 min before."), "Ask @anna ~5 min before.");
+});
+
+test("sections: a session that starts working stays visible while it is the chosen one", () => {
+  const rows = [{ address: "a", status: "idle" }, { address: "b", status: "working" }, { address: "w", status: "working" }, { address: "c", status: "idle" }];
+  for (const by of ["none", "status"]) {
+    const shown = shownOf(listItems(sections(rows, by, { selected: "b" })));
+    assert.ok(shown.includes("b") && !shown.includes("w"), `${by}: ${shown}`);
+    assert.equal(shown[indexOf(shown.map((address) => ({ address })), "b", 1)], "b");
+  }
+  // One folded by hand earlier keeps it too: only the folding itself may move the choice.
+  const shut = new Map([["none:working", true]]);
+  assert.ok(shownOf(listItems(sections(rows, "none", { folds: shut, selected: "b" }))).includes("b"));
+});
+
+const PROSE = ["Processed 4M (92%) of the rows. Should I continue?", "Deduplicated 12K (30%) entries, merge it?", "Throughput is now 85 tok/s."];
+
+test("screenText keeps prose with token counts, percentages and speeds", () => {
+  for (const line of [...PROSE, "The hit rate is 99% cache", "Type ctrl+p commands to open the list."]) assert.equal(screenText(line), line);
+  for (const bar of ["32.3s · 229.3 tok/s", "339.6K (79%)  ctrl+p commands", "339.6K (79%) · 99.8% cache"])
+    assert.equal(screenText(`Real line.\n${bar}`), "Real line.", bar);
+});
+
+test("contextOf reads no context from prose", () => {
+  for (const line of [...PROSE, "Kept 3K (45%) of them.", "  ⏵⏵ bypass permissions on"]) assert.equal(contextOf(line), null, line);
+  assert.equal(contextOf("  339.6K (79%)  ctrl+p commands   "), 79);
+});
+
+test("hueOf is null for a colour that is not #rrggbb, and farHues is not asked about it", () => {
+  for (const c of ["red", "#fff", undefined]) assert.equal(hueOf(c), null);
+  assert.deepEqual(farHues([hueOf("red"), 0], 1), [180]);
+});
+
+test("chipLabel: ¬ for a negated chip, but not a second minus on -working", () => {
+  assert.equal(chipLabel("p:1", "P1", true), "¬ P1");
+  assert.equal(chipLabel("-working", "−work", true), "working");
+  assert.equal(chipLabel("-working", "−work", false), "−work");
 });

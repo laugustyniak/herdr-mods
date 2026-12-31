@@ -5,8 +5,9 @@
 // priority, status, none; staying on topic runs prop topics,
 // default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
 // filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
-// alt-v the next saved view (all, decide, cleanup, here; prop views). alt-m (or ctrl/shift-click)
-// marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
+// alt-v the next saved view (all, decide, cleanup, here; prop views). alt-c switches compact and
+// comfortable, alt-z (or a click on a heading) folds groups; working starts folded. alt-m (or
+// ctrl/shift-click) marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
 // rows that are shown.
 // alt-x closes their sessions, after a list of them is confirmed (Enter in the filter box, or the
 // button); anything else, or 15 s, drops the question.
@@ -21,16 +22,22 @@
 // An agent's words come from its Claude Code transcript (read on the machine it
 // runs on), else Claude's status message, else the end of its screen.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
 const LOAD_MS = 12000;
+// The chosen row is kept inside the list's measured height (LIST_MAX until it is known); rows are
+// drawn past it, to LIST_FILL, and cut off.
 const LIST_MAX = 640;
+const LIST_FILL = 2000;
+const GAP = 7;
+// A group heading with the gap after it.
+const HEAD = 28;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -38,11 +45,22 @@ const MONO = "JetBrains Mono";
 const PAGE_SORTS = ["triage", "prio", "recent", "oldest", "status"];
 const SORT_NAME = { triage: "triage", prio: "priority", recent: "newest", oldest: "oldest", status: "status" };
 const GROUPS = ["repo", "space", "worktree", "issue", "topic", "priority", "status", "none"];
-const CHIPS = [["s:.", "here"], ["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"], ["-working", "−work"], ["age:>1d", ">1d"]];
+// Scope, priority, status, age: a thin divider between.
+const CHIP_GROUPS = [
+  [["s:.", "here"], ["t:1", "T1"], ["t:2", "T2"]],
+  [["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"]],
+  [["st:blocked", "needs you"], ["st:idle", "idle"], ["st:done", "done"], ["-working", "−work"]],
+  // One chip for the ages: it shows the one set, and a click goes on to the next.
+  [["age:>1h", ">1h"]],
+];
+const TOPIC_CHIPS = 4;
+// Narrower than this (style px), the rarely used chips fold away.
+const NARROW = 700;
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
 const said = new Map();
+let folds = new Map();
 const repos = new Map();
 
 // One command loop for the module, not one per view: a loop cancelled with its view leaves its
@@ -86,6 +104,7 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
+    this.seen = new Map();
     const p = props() ?? {};
     this.page = p.mode === "page";
     this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
@@ -95,6 +114,7 @@ export default class Feed extends View {
     // The view last applied; alt-v goes on from it.
     this.view = this.views.findIndex((v) => this.inView(v));
     this.width = 800;
+    this.compact = localStorage.getItem("density") === "compact";
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
     this.repos = repos;
@@ -218,8 +238,11 @@ export default class Feed extends View {
 
   // A chip or its key: its token goes into the filter box or out of it.
   chip(token) {
+    this.setBox(toggleToken(this.filter, token));
+  }
+
+  setBox(text) {
     if (this.noting) this.endNote();
-    const text = toggleToken(this.filter, token);
     this.input.set_value(text);
     this.setFilter(text);
     this.cx.notify();
@@ -248,6 +271,15 @@ export default class Feed extends View {
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
     else if (c === "sort") this.by = next(this.sorts, this.by);
+    else if (c === "fold") {
+      folds = foldKey(folds, this.sections ?? [], this.group, sel);
+      // Folded by hand with the chosen row in it: the choice goes, so the row can.
+      if (sel && this.sections?.some((g) => folds.get(`${this.group}:${g.repo}`) && g.rows.includes(sel))) this.sel = null;
+    }
+    else if (c === "density") {
+      this.compact = !this.compact;
+      localStorage.setItem("density", this.compact ? "compact" : "comfortable");
+    }
     else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
       const addrs = targets.map((r) => r.address);
@@ -402,6 +434,7 @@ export default class Feed extends View {
     this.closed = true;
     if (current === this) current = null;
     for (const t of this.tasks) t.cancel();
+    this.flash?.cancel();
   }
 
   dismiss(why = "key") {
@@ -476,6 +509,11 @@ export default class Feed extends View {
         const where = new Map(panes().map((p) => [p.pane, p]));
         let list = agents();
         this.seed(list, where);
+        // A status that just changed lights its name; one timer draws it out again.
+        if (noteStatus(this.seen, list, Date.now())) {
+          this.flash?.cancel();
+          this.flash = cx.timer.after(HIGHLIGHT_MS, (cx) => cx.notify());
+        }
         cx.notify();
         // The rows in view (around the chosen one) first.
         const near = new Set((this.shown ?? []).slice(Math.max(0, this.at - 4), this.at + 12).map((r) => r.address));
@@ -523,10 +561,18 @@ export default class Feed extends View {
         else text = lastAssistantText(rest.join("\n"));
       }
     }
+    // The screen's end is read for two things: the context bar (again only when the agent has moved
+    // on) and, when nothing else says anything, its words.
+    const moved = prev.ctx === undefined || got.status_ms !== prev.since || (key !== null && key !== prev.key);
+    let screen = null;
+    // Null when the read fails, so the context is asked for again next round.
+    const readScreen = async () => (screen ??= await hc(["read", a.address, "--lines", "30"]).then((r) => (r.code === 0 ? r.stdout : null)).catch(() => null));
+    const raw = moved && a.program?.agent ? await readScreen() : null;
+    const ctx = raw !== null ? contextOf(raw) : moved && a.program?.agent ? prev.ctx : prev.ctx ?? null;
     // The transcript said nothing: Claude's status message, then the end of the screen.
     // Then the next round reads again (key null), to see a changed message.
     if (!text) [text, clipped, from, key] = [got.status?.msg ?? "", false, "status", null];
-    if (!text) [text, from] = [screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout), "screen"];
+    if (!text) [text, from] = [screenText(await readScreen()), "screen"];
     // Everything the list shows is worked out here, so drawing it is only formatting.
     const found = await this.findRepo(machine, cwd);
     const place = this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? placeOf("", cwd) : null);
@@ -545,9 +591,10 @@ export default class Feed extends View {
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
+      ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -558,6 +605,7 @@ export default class Feed extends View {
         status: a.status,
         space: a.space_name,
         spaceId: a.space,
+        icon: a.program?.icon ?? null,
         tab: a.tab_name,
         // The herdr-prio short name; for a tab nobody named ("3"), the session's own title.
         name: s.short || (/^\d*$/.test(a.tab_name ?? "") ? (s.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "") : a.tab_name) || a.tab_name,
@@ -576,31 +624,44 @@ export default class Feed extends View {
         done: s.done ?? "",
         snooze: s.snooze ?? "",
         note: s.note ?? "",
+        ctx: s.ctx ?? null,
       };
     });
   }
 
-  // About how tall a row is, for the window the list shows.
-  height(r) {
-    const perLine = Math.max(40, Math.floor((this.width - 90) / 7));
-    return 90 + Math.max(1, Math.ceil(r.text.length / perLine)) * 20;
+  // The panel's width in the px the styles use: on_size_change reports window px, before the zoom.
+  wide() {
+    return this.width / (Number(settings()?.zoom) || 1);
   }
 
-  // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each kind has
-  // its own hue and its value picks the shade, so the same host or space always looks the same.
+  reportLines() {
+    return this.compact ? 1 : REPORT_LINES;
+  }
+
+  // About how tall a card is, for the window the list shows.
+  height(r) {
+    const shown = this.page && !this.compact ? r : { text: r.text, ctx: r.ctx, note: this.page ? r.note : "" };
+    return rowHeight(shown, charsPerLine(this.wide()), this.reportLines()) + GAP;
+  }
+
+  // Where a session is: status, host, repo, space/tab, then branch (and worktree) and folder. Each
+  // kind has its own hue and its value picks the shade, so the same host or space always looks the same.
   where(o, r) {
     // Salted by the kind: with it the three hosts in use land on three shades.
     const hue = (kind, value) => pick(o.places[kind], `${kind}:${value}`);
     // About how many characters of 11.5px mono the second line holds.
-    const room = Math.max(30, Math.floor((this.width - 80) / 7));
+    const room = Math.max(30, Math.floor((this.wide() - 80) / 7));
     const branch = midCut(branchLabel(r.branch, r.tree), Math.ceil(room * 0.6));
     const dir = midCut(tilde(r.cwd), Math.max(14, room - branch.length - 2));
+    const { repo, place } = spaceLine(r);
     return v_flex().pl(17).gap(1).text_size(11.5)
       .child(
         h_flex().gap(8).items_center()
+          .child(div().flex_none().text_color(o.tones[r.status] ?? o.tones.idle)
+            .when(r.status === "blocked", (el) => el.font_semibold()).child(STATUS[r.status] ?? r.status))
           .child(div().flex_none().font_medium().text_color(hue("host", r.host)).child(r.host))
-          .child(div().min_w(0).truncate().font_medium().text_color(hue("repo", r.repo)).child(r.repo))
-          .child(div().min_w(0).truncate().text_color(hue("space", r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
+          .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().font_medium().text_color(hue("repo", repo)).child(repo)))
+          .child(div().min_w(0).truncate().text_color(hue("space", r.space)).child(place)),
       )
       .child(
         h_flex().gap(8).items_center()
@@ -609,20 +670,73 @@ export default class Feed extends View {
       );
   }
 
+  // Filter chips, each in the colour of what it filters; text and border only, never filled. On: the
+  // hue on text and border. Off: muted with a dot of the hue. One that would show nothing is dimmed.
+  chipRow(o, groups, list, counts) {
+    const hues = { prio: [1, 2, 3, 4].map((p) => readable(prioColor(o.t, p), o.selected, o.fg)), status: o.tones,
+      here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
+    const chip = ([token, label]) => {
+      const i = list.findIndex(([t]) => t === token);
+      const age = token.startsWith("age:");
+      if (age) [token, label] = [ageToken(this.filter) ?? token, (ageToken(this.filter) ?? token).slice(4)];
+      const other = negate(token);
+      // Alt-click or right-click turns the chip into its opposite, "¬", and back.
+      const not = other !== null && hasToken(this.filter, other);
+      const on = not || hasToken(this.filter, token);
+      const empty = !on && !counts[i];
+      const hue = chipHue(token, hues);
+      return h_flex().id(`fd-chip-${token}`).flex_none().px(6).py(2).gap(4).items_center().rounded(5).text_size(11)
+        .border(1).border_color(on ? hue : o.line).text_color(on ? hue : o.muted)
+        .tooltip(chipTip(token))
+        .when(!on, (el) => el.child(div().flex_none().w(5).h(5).rounded_full().bg(hue)))
+        .child(div().max_w(140).truncate().child(chipLabel(token, label, not)))
+        .child(div().opacity(0.65).child(String(counts[i])))
+        .when(empty, (el) => el.opacity(0.4))
+        .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
+          .on_click((e) => {
+            if (age) this.setBox(cycleAge(this.filter));
+            else this.chip(other && (e?.modifiers?.alt || not) ? other : token);
+            this.cx.notify();
+            this.input.focus();
+          })
+          .on_mouse_down("right", () => other && (this.chip(other), this.input.focus())));
+    };
+    const fold = foldChips(groups, { narrow: this.wide() < NARROW, more: this.more, filter: this.filter });
+    const chips = fold.groups.filter((g) => g.length).flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
+    if (fold.hidden)
+      chips.push(div().id("fd-chip-more").flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
+        .text_color(o.muted).hover((el) => el.text_color(o.fg))
+        .on_click((_e, cx) => ((this.more = !this.more), cx.notify()))
+        .child(this.more ? "− less" : `+ ${fold.hidden} more`));
+    if (hasFilter(this.filter))
+      chips.push(div().id("fd-chip-clear").flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
+        .border(1).border_color(o.line).text_color(o.fg).hover((el) => el.border_color(o.muted))
+        .on_click(() => (this.setBox(""), this.cx.notify(), this.input.focus()))
+        .child("× clear"));
+    return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
+  }
+
+  // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   row(o, r, sel, now) {
     const on = r === sel;
-    const tone = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
+    const marked = this.marks.has(r.address);
+    const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
+    const surface = on ? o.selected : o.card;
+    // Cut from the front: the question is at the end. The max height only backs up the estimate.
+    const report = clipStart(r.text, charsPerLine(this.wide()) * this.reportLines() - 8);
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
-      .gap(6)
-      .px(18)
-      .py(12)
-      .rounded(10)
-      .when(on, (el) => el.bg(o.raised))
-      .when(!on, (el) => el.hover((el) => el.bg(o.raised)))
+      .gap(5)
+      .px(12)
+      .py(10)
+      .rounded(8)
+      .bg(surface)
+      // Always a border, so choosing a card doesn't move what is in it.
+      .border(1)
+      .border_color(on ? o.t.accent : marked ? tint(o.t.accent, 0.45) : surface)
+      .when(!on, (el) => el.hover((el) => el.bg(o.hover)))
       .cursor_pointer()
-      .when(this.marks.has(r.address), (el) => el.border(1).border_color(o.t.accent))
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
@@ -634,76 +748,97 @@ export default class Feed extends View {
         cx.notify();
       })
       .child(
-        h_flex().gap(9).items_center().text_size(13)
-          .when(this.marks.has(r.address), (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
-          .child(div().flex_none().w(8).h(8).rounded_full().bg(tone))
-          .child(div().flex_none().w(66).font_medium().text_color(tone).child(STATUS[r.status] ?? r.status))
-          .child(div().min_w(0).truncate().font_semibold().text_color(o.fg).child(r.name))
+        h_flex().gap(9).items_center().text_size(14.5)
+          .child(div().flex_none().w(8).h(8).rounded_full().bg(dot))
+          // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
+          .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
+          .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
+          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : o.fg).child(r.name))
           .child(div().flex_1())
-          .child(div().flex_none().text_size(12).text_color(o.dim).child(ago(r.since, now)))
+          .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           .when(r.prio != null, (el) =>
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-              .text_color(prioColor(o.t, r.prio)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
+              .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
+      // How full the context is, where the agent says; colour only in the bar, amber from 80%.
+      .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
+        .child(div().h(2).rounded(1).w(`${r.ctx}%`).bg(r.ctx >= 80 ? o.t.ansi3 : o.t.dim)))))
       .child(this.where(o, r))
-      .child(div().pl(17).text_size(13).line_height(1.5).text_color(r.text ? o.muted : o.dim).when(!r.text, (el) => el.italic()).child(r.text || "…"))
+      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * this.reportLines()).overflow_hidden().text_color(o.muted)
+        .when(!report, (el) => el.italic()).child(report || "…"))
       .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
-      .when(this.page && Boolean(r.reason), (el) => el.child(div().pl(17).text_size(12).text_color(o.dim).child(r.reason)));
+      .when(this.page && !this.compact && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
   }
 
   render() {
     const t = theme();
-    // Shades of one theme hue per kind, readable on the panel and on the selected row (the lighter of the two).
-    const places = Object.fromEntries(Object.entries({ host: mix(t.ansi6, mix(t.ansi6, t.ansi2)), space: t.ansi5,
-      repo: t.ansi3, branch: t.ansi2, dir: t.ansi4 }).map(([kind, base]) =>
-      // The directory keeps the theme's own saturation: steel, not the blue of the "done" status.
-      [kind, shades(base, t.raised ?? t.popover, kind === "dir" ? 0 : undefined)]));
-    const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
-      fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
-      places };
+    // Opaque steps from the panel towards the text colour: the theme's hover and selected may be see-through.
+    const step = (k) => mix(t.popover, t.foreground, k);
+    const card = step(0.045), hover = step(0.07), selected = step(0.095);
+    // Read on the chosen card, the furthest from the text colour's opposite, so it reads on all of them.
+    const read = (color) => readable(color, selected, t.foreground);
+    const muted = read(t.muted);
+    const state = { need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim };
+    // Each kind of place gets a hue of its own, as far as can be from the status and priority colours;
+    // the directory keeps the theme's steel, unsaturated, apart from the "done" status.
+    const hues = farHues([state.need, state.work, state.done, t.ansi1, t.ansi3, t.ansi4].map(hueOf), 4);
+    const places = Object.fromEntries([...["repo", "branch", "host", "space"].map((kind, i) => [kind, shades(fromHue(hues[i]), selected)]),
+      ["dir", shades(t.ansi4, selected, 0)]]);
+    const o = { t, ...state, tones: { blocked: read(state.need), working: read(state.work), done: read(state.done), idle: read(state.idle) },
+      // A reply's time: the text colour, then halfway to muted, then muted.
+      ages: [t.foreground, mix(t.foreground, muted), muted],
+      card, hover, selected, accent: read(t.accent), fg: t.foreground, muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background,
+      line: t.border, places };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;
     for (const a of this.marks) if (!all.some((r) => r.address === a)) this.marks.delete(a);
     const found = select(all, this.filter, { here, now });
-    const counts = chipCounts(this.page ? live(all, dayISO(now)) : all, this.filter, CHIPS.map(([token]) => token), { here, now });
+    const pool = this.page ? live(all, dayISO(now)) : all;
+    // The fixed chips, then the most used topics.
+    const chipGroups = [...CHIP_GROUPS, topTopics(pool, TOPIC_CHIPS).map(([slug, name]) => [`tp:${slug}`, name])];
+    const chips = chipGroups.flat();
+    // A negated chip counts what it leaves.
+    const counts = chipCounts(pool, this.filter,
+      chips.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
     const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
-    const gs = groups(sorted, this.group);
-    this.shown = gs.flatMap((g) => g.rows);
+    this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()), selected: this.sel });
+    const list = listItems(this.sections);
+    // Folded rows are not shown: no key moves to, marks or closes them.
+    this.shown = list.flatMap((x) => (x.row ? [x.row] : []));
     this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
     this.sel = sel?.address ?? null;
 
-    // The window of rows that keeps the chosen one in sight (the list doesn't scroll itself).
-    const key = (r) => groupOf(r, this.group);
-    const grouped = this.group !== "none";
-    const head = (i) => grouped && (i === 0 || key(this.shown[i]) !== key(this.shown[i - 1]));
-    const est = (i) => this.height(this.shown[i]) + (head(i) ? 34 : 0);
-    this.first = Math.max(0, Math.min(this.first ?? 0, this.at));
-    while (this.first < this.at) {
-      let h = 34;
-      for (let i = this.first; i <= this.at; i++) h += est(i);
-      if (h <= LIST_MAX) break;
-      this.first++;
-    }
+    // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
+    // window starting inside a group keeps that group's heading on top.
+    const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
+    const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
+    this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
+    // "other" only marks where the unfolded working ones end: there is nothing to fold.
+    const heading = (group) => {
+      const foldable = group.repo !== "other" || this.group !== "none";
+      return h_flex().id(`fd-group-${group.repo}`).flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11)
+        .when(foldable, (el) => el.cursor_pointer()
+          .on_click((_e, cx) => {
+            folds = new Map(folds).set(`${this.group}:${group.repo}`, !group.folded);
+            if (!group.folded && group.rows.some((r) => r.address === this.sel)) this.sel = null;
+            cx.notify();
+          })
+          .child(div().flex_none().text_color(o.muted).child(group.folded ? "▸" : "▾")))
+        .child(div().font_semibold().text_color(o.muted).child(group.repo.toUpperCase()))
+        .child(div().text_color(o.dim).child(String(group.rows.length)))
+        .child(div().flex_1().h(1).bg(o.line));
+    };
     const items = [];
-    for (let i = this.first, used = 0; i < this.shown.length && used < LIST_MAX; i++) {
-      const r = this.shown[i];
-      used += est(i);
-      if (grouped && (i === this.first || head(i))) {
-        const g = gs.find((g) => g.repo === key(r));
-        items.push(
-          h_flex().flex_none().px(18).pt(i === this.first ? 2 : 14).pb(4).gap(8).items_center().text_size(11)
-            .child(div().font_semibold().text_color(o.muted).child(g.repo.toUpperCase()))
-            .child(div().text_color(o.dim).child(String(g.rows.length)))
-            .child(div().flex_1().h(1).bg(o.line)),
-        );
-      }
-      items.push(this.row(o, r, sel, now));
+    if (list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
+    for (let i = this.first, used = 0; i < list.length && used < LIST_FILL; i++) {
+      used += size(i);
+      items.push(list[i].row ? this.row(o, list[i].row, sel, now) : heading(list[i].group));
     }
 
-    const need = (this.page ? this.shown : all).filter((r) => r.status === "blocked").length;
+    const need = (this.page ? sorted : all).filter((r) => r.status === "blocked").length;
     const q = parseQuery(this.filter);
     const active = [
       q.spaces.length && `s:${q.spaces.join(",")}`,
@@ -711,6 +846,11 @@ export default class Feed extends View {
       q.tier.length && `t:${q.tier.join(",")}`,
       q.status.length && `st:${q.status.join(",")}`,
       ...q.not.map((x) => `-${x}`),
+      q.noSpaces.length && `-s:${q.noSpaces.join(",")}`,
+      q.noPrio.length && `-p:${q.noPrio.join(",")}`,
+      q.noTier.length && `-t:${q.noTier.join(",")}`,
+      q.topics.length && `tp:${q.topics.join(",")}`,
+      q.noTopics.length && `-tp:${q.noTopics.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");
@@ -718,14 +858,15 @@ export default class Feed extends View {
     const marked = this.marks.size && `${this.marks.size} marked${hidden ? ` (${hidden} not shown)` : ""}`;
     const summary = this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${this.shown.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
       .w_full()
+      .h_full()
       .min_h(0)
       .p(20)
       .gap(14)
@@ -753,17 +894,7 @@ export default class Feed extends View {
           .on_click(() => (this.cancelAsk(), this.input.focus()))
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
-      .child(
-        h_flex().flex_none().flex_wrap().gap(4).mt(-8).children(CHIPS.map(([token, label], i) => {
-          const on = hasToken(this.filter, token);
-          return div().id(`fd-chip-${label}`).flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
-            .border(1).border_color(on ? t.accent : o.line).text_color(on ? o.fg : o.dim)
-            .when(on, (el) => el.bg(o.raised))
-            .hover((el) => el.bg(o.raised))
-            .on_click(() => (this.chip(token), this.input.focus()))
-            .child(`${label} ${counts[i]}`);
-        })),
-      )
+      .child(this.chipRow(o, chipGroups, chips, counts))
       .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
       .when(Boolean(this.fin), (el) =>
         el.child(
@@ -774,7 +905,15 @@ export default class Feed extends View {
         ),
       )
       .child(
-        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_shrink(1).gap(2).overflow_hidden()
+        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_1().gap(GAP).overflow_hidden()
+          // The list fills what the panel leaves it; its height is how far the choice may sit.
+          .on_size_change((size, cx) => {
+            const room = size.height / (Number(settings()?.zoom) || 1);
+            if (room !== this.room) {
+              this.room = room;
+              cx.notify();
+            }
+          })
           .on_scroll_wheel((e, cx) => {
             this.wheel = (this.wheel ?? 0) + (e.delta_lines ? e.delta_lines.y * 40 : e.delta.y);
             while (Math.abs(this.wheel) >= 40 && this.shown.length) {
@@ -784,7 +923,7 @@ export default class Feed extends View {
             }
             cx.notify();
           })
-          .when(!this.shown.length, (el) => el.child(div().px(18).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
+          .when(!sorted.length, (el) => el.child(div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
           .children(items),
       )
       .child(div().flex_none().truncate().text_size(11.5).text_color(o.dim).child(sel?.reason ? `${sel.reason}   ·   ${hints}` : hints));

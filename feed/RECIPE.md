@@ -10,20 +10,54 @@ it different, build it again from here.
 
 A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
-- A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
-  −work, >1d. Under them a one-line summary: "N of M", how many need you, the
+- A filter box. Under it a wrapping row of chips: here, T1, T2 | P1, P2, P3,
+  P4, P- | needs you, idle, done, −work | the age chip, a thin divider
+  between groups. The age chip goes >1h, >1d, >7d, off on repeated clicks.
+  Priorities, tiers and statuses add up (`p:1,2`, `t:1,2`, `st:done,idle`). Each is coloured as what it filters is on the cards (`chipHue`),
+  text and 1 px border only: on, the hue on both; off, muted with a dot of the
+  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.
-- One row per agent: a colored dot and status word (needs you, working, done,
-  idle), the short name (`short` label, else tab name), the time since its last
-  reply ("4m ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. Below, two small lines saying where it runs: host (`local`, else the machine
-  of the address), repo, space / tab; then branch (mono; in a linked worktree
-  `wt <folder>`, once when the folder is the branch) and the directory (`~` for
-  any home, cut in the middle). Each kind of field has its own hue,
-  text only, no fills: host teal (ansi6 leaning to ansi2), space / tab violet (ansi5), repo amber
-  (ansi3), branch green (ansi2), directory steel blue (ansi4, not saturated: apart from "done"); hue names as in the `ink`
-  theme. A hash of the value picks one of three
-  shades, each at least 4.5:1 against the panel (`shades` in `model.js`). Below that: the last 3 sentences the agent wrote, muted.
-- Grouping puts a small heading with a count and a rule above each group.
+- One card per agent, so it shows where one ends and the next starts: an opaque
+  surface a step from the panel towards the text colour (4.5%, hover 7%), 1 px
+  border in its own colour, radius 8, padding 10x12, 7 px between cards. The
+  chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
+  and a half-strength accent border. No coloured fills. Steps are worked out
+  from `popover` and `foreground`: a theme's hover may be see-through.
+- Under line 1, where the agent's screen says it (`contextOf`: `ctx A / B tok`
+  or `339.6K (79%)` in the last 10 lines), a 2 px bar of the context used, amber
+  (ansi3) from 80%. The screen is read again only when the agent has moved on.
+- A session whose status changed shows its name in the accent colour for 3 s
+  (seen by the 5 s poll; not on first sight, so not on opening).
+- Line 1: a colored status dot, the agent's icon (`program.icon` of `agents()`,
+  one muted colour), the short name (`short` label, else tab name;
+  14.5 semibold, bold when it needs you), the time since its last reply ("4m
+  ago"), the project tier (`T1`, label `tier`) and a colored P1-P4 pill. The
+  lines below share one left edge, under the name. Two small lines say where it
+  runs: status word (needs you, semibold; working, done, idle), host (`local`,
+  else the machine of the address), repo (left out when it is the space's
+  name), space / tab; then branch (mono; in a linked worktree `wt <folder>`,
+  once when the folder is the branch) and the directory (`~` for any home, cut
+  in the middle).
+- Each kind of place has its own hue, text only: repo, branch, host and space
+  get hues as far as can be from the status and priority colours and from each
+  other (`farHues`), the directory the theme's steel blue (ansi4, not
+  saturated). A hash of the value picks one of three shades (`shades`).
+- Then the report, at most 3 lines, cut from the front (the question is at the
+  end), muted; in page mode the note, and the priority reason on one line.
+- Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
+  fades with age: text colour under an hour, halfway to muted under a day,
+  then muted (`freshColor`).
+- Density: `alt-c` switches comfortable (report of 3 lines, reason) and compact
+  (1 line, no reason); kept in `localStorage`.
+- Grouping puts a small heading with a count and a rule above each group; the
+  heading of the first row drawn stays on top while the list moves.
+- A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
+  else folds the chosen row's group. In the flat list and by status the working
+  sessions start folded as one line, "WORKING N" (`sections`); under a filter
+  nothing starts folded, and the flat list has no groups. Folded rows are not selected, marked or closed, except the chosen one: it
+  stays in sight when its status folds it, and only folding by hand moves the
+  choice off it. Folds last while
+  the app runs.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
 ## How it behaves
@@ -39,6 +73,15 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
+- After them the 4 most used topics (label `topic`), as `tp:<name with "-" for
+  spaces and commas>`.
+- On a panel under 700 px, T1, T2, P3, P4, P-, idle, done and the topics fold
+  into "+N more" (`foldChips`); one that is on stays out.
+- A hover on a chip says its token, its key and what negating it gives.
+- "× clear" follows the chips while the box is not empty.
+- Alt-click or right-click on a chip negates it (`-p:1`, `-t:1`, `-s:.`,
+  `-done`; `p:-` stays "unrated", `-p:-` is "rated"); the chip reads "¬ P1".
+  A token and its negation replace each other. An age has none.
 - A chip adds or removes its token in the box, so the box is the only filter
   state. Each chip shows how many rows it would match with the other filters
   as they are (its token in place of its kind's). "here" replaces any other `s:` token; `alt-s` is the "here" chip, `alt-w` the "−work" one.
@@ -89,7 +132,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - Agent text, first that exists: the last assistant text of the Claude Code
   transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
   Then the last 3 sentences, markdown stripped, at most 320 characters (the end
-  is kept).
+  is kept). The screen's end drops frames, prompts, cursor blocks and agents'
+  status bars (model and tok/s, context, cache, cost, key hints).
 - Repo name: parent folder of `git rev-parse --path-format=absolute
   --git-common-dir --git-dir --show-toplevel`'s first line, so `.worktrees/<branch>`
   groups with its repo; a folder that is not git is named by its own folder. A
@@ -145,6 +189,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

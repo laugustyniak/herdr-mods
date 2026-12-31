@@ -18,13 +18,7 @@ export function plain(text) {
 export function clipSentences(text, n = 3, max = 320) {
   const s = plain(text);
   const parts = s.split(/(?<=[.!?…])\s+(?=[\p{Lu}\p{N}"'(\[])/u);
-  let out = parts.slice(-n).join(" ");
-  if (out.length > max) {
-    out = out.slice(-(max - 1));
-    const sp = out.indexOf(" ");
-    out = `…${sp > 0 && sp < 24 ? out.slice(sp + 1) : out}`;
-  }
-  return out;
+  return clipStart(parts.slice(-n).join(" "), max);
 }
 
 // The last assistant message with text in the tail of a Claude Code transcript (jsonl).
@@ -42,12 +36,42 @@ export function lastAssistantText(tail) {
   return "";
 }
 
-// What is left of a terminal's last lines without frames, prompts and blanks.
+// OpenCode's token count as it ends a status bar: at the line's start, after a column gap or a "·",
+// with at most the cache share and the key hint behind it. A sentence with numbers is not one.
+const TOKENS = /(?:^|\s{2,}|·\s*)\d+(?:\.\d+)?[KM] \((\d{1,3})%\)(?:\s*·\s*[\d.]+% cache)?(?:\s{2,}ctrl\+p commands)?$/;
+
+// Status bars of agents' screens (Claude Code, OpenCode): model and speed, context, cache and cost.
+const BARS = [
+  /^[^\p{L}]*Build( auto)? · .*(Claude|GPT|Gemini|tok\/s)/u,
+  /·\s*\d+(\.\d+)? tok\/s\W*$/,
+  TOKENS,
+  /·\s*[\d.]+% cache$/,
+  /(^|\s{2,}|·\s*)ctrl\+p commands$/,
+  /[✓○]\s+Server\s+[✓○]\s+UI\b/,
+  /\bctx [\d ]+\/ [\d ]+ tok\b|\bctx ~?[\d ]+…/,
+  /^S \d+(·\d+h)?\s+A \d+\s+M \d+/,
+  /^\S+ @\S+ .*(MERGE-ONLY|\bno PR$|PR…$)/,
+];
+
+// A screen line without its frame and block art.
+const bare = (line) => line.replace(/[▀-▟]+/g, "").replace(/^[\s│┃|]+|[\s│┃|]+$/g, "");
+
+// How full the agent's context is, in percent, from the status bar at the bottom of its screen:
+// "ctx 276 078 / 500 000 tok" or "339.6K (79%)". Null when it says neither.
+export function contextOf(raw) {
+  const lines = String(raw ?? "").trimEnd().split("\n").slice(-10).map(bare);
+  const tail = lines.join("\n");
+  const [, used, max] = /\bctx ([\d ]+?) \/ ([\d ]+?) tok\b/.exec(tail) ?? [];
+  const percent = max ? (100 * Number(used.replaceAll(" ", ""))) / Number(max.replaceAll(" ", "")) : Number(lines.map((l) => TOKENS.exec(l)?.[1]).find(Boolean) ?? NaN);
+  return Number.isFinite(percent) ? Math.min(100, Math.round(percent)) : null;
+}
+
+// What is left of a terminal's last lines without frames, prompts, status bars and blanks.
 export function screenText(raw) {
   return String(raw ?? "")
     .split("\n")
-    .map((l) => l.replace(/^[\s│┃|]+|[\s│┃|]+$/g, ""))
-    .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l))
+    .map(bare)
+    .filter((l) => l && !/^[\s─-▟]*$/.test(l) && !/^[❯>›$%#]/.test(l) && !/\? for shortcuts|bypass permissions|esc to interrupt/.test(l) && !BARS.some((bar) => bar.test(l)))
     .slice(-8)
     .join("\n");
 }
@@ -89,10 +113,10 @@ export function pick(palette, value) {
 const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
 const hex = (channels) => `#${channels.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
-// Halfway between two "#rrggbb" colours: a hue a theme has no slot for.
-export function mix(a, b) {
+// Between two "#rrggbb" colours, `t` of the way from a to b: a surface, or a hue a theme has no slot for.
+export function mix(a, b, t = 0.5) {
   const [x, y] = [rgb(a), rgb(b)];
-  return x && y ? hex(x.map((v, i) => (v + y[i]) / 2)) : a;
+  return x && y ? hex(x.map((v, i) => v + (y[i] - v) * t)) : a;
 }
 
 const luminance = (c) => rgb(c).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -104,6 +128,48 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// The colour, moved towards `toward` only as far as it takes to read at 4.5:1 on bg.
+export function readable(color, bg, toward) {
+  if (![color, bg, toward].every(rgb)) return color;
+  let out = color;
+  for (let t = 0.05; t <= 1.001 && contrast(out, bg) < 4.5; t += 0.05) out = mix(color, toward, t);
+  return out;
+}
+
+// [under an hour, under a day, older or unknown]: the time of a reply fades with its age.
+export function freshColor(since, now, [fresh, today, old]) {
+  const age = since ? now - since : Infinity;
+  return age < 3600000 ? fresh : age < 86400000 ? today : old;
+}
+
+// The hue of a "#rrggbb" colour in degrees (0 for a grey), null for anything else.
+export function hueOf(color) {
+  if (!rgb(color)) return null;
+  const [r, g, b] = rgb(color).map((v) => v / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  return !d ? 0 : 60 * (max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) % 360;
+}
+
+const hsl = (h, s, l) => hex([0, 8, 4].map((n) => {
+  const k = (n + h / 30) % 12;
+  return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+}));
+
+// A plain colour of a hue, for shades() to make readable.
+export const fromHue = (h) => hsl(h, 0.6, 0.7);
+
+// n hues one after another, each as far round the circle as it can get from the taken ones.
+export function farHues(taken, n) {
+  const all = taken.filter((h) => h !== null);
+  const room = (h) => Math.min(360, ...all.map((t) => Math.min(Math.abs(h - t), 360 - Math.abs(h - t))));
+  return Array.from({ length: n }, () => {
+    let best = 0;
+    for (let h = 1; h < 360; h++) if (room(h) > room(best)) best = h;
+    all.push(best);
+    return best;
+  });
+}
+
 // Three shades of one colour's hue, lighter on a dark background (darker on a light one), all at
 // least 4.5:1 against it. Saturation has a floor, so pastel themes keep the hues apart (0: none).
 export function shades(base, bg, floor = 0.6) {
@@ -112,11 +178,8 @@ export function shades(base, bg, floor = 0.6) {
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const l = (max + min) / 2;
   const s = Math.max(floor, d ? d / (1 - Math.abs(2 * l - 1)) : 0);
-  const h = !d ? 0 : max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  const at = (light) => hex([0, 8, 4].map((n) => {
-    const k = (n + h * 2) % 12;
-    return 255 * (light - s * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
-  }));
+  const h = hueOf(base);
+  const at = (light) => hsl(h, s, light);
   const way = luminance(bg) < 0.18 ? 1 : -1;
   // Short of the pale end, where hues look alike, but never where it cannot be read.
   let start = way > 0 ? Math.min(l - 0.12, 0.6) : Math.max(l + 0.12, 0.4);
@@ -129,6 +192,32 @@ export function branchLabel(branch, tree) {
   if (!tree) return branch ?? "";
   if (tree === branch?.replaceAll("/", "-")) return `wt ${branch}`;
   return [`wt ${tree}`, branch].filter(Boolean).join(" · ");
+}
+
+// Where a session is, without saying a repo twice when the space is named after it.
+export function spaceLine({ repo, space, tab }) {
+  return { repo: String(repo).toLowerCase() === String(space).toLowerCase() ? null : repo, place: [space, tab].filter(Boolean).join(" / ") };
+}
+
+// At most max characters from the end of a report, cut at a word.
+export function clipStart(text, max) {
+  if (text.length <= max) return text;
+  const out = text.slice(-(max - 1));
+  const sp = out.indexOf(" ");
+  return `…${sp >= 0 && sp < 24 ? out.slice(sp + 1) : out}`;
+}
+
+export const REPORT_LINES = 3;
+
+// About how many characters of the report fit on a line of a panel `width` px wide: the paddings,
+// borders and indent take 83 px, a 13px letter a little under 6.3.
+export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.3));
+
+// About how tall a card is: its border and padding (22), the name (23), the two lines of where it
+// is (39), the report, then the note and the reason where shown, 5 px between each.
+export function rowHeight({ text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
+  const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
+  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 
 export function ago(ms, now) {
@@ -231,7 +320,76 @@ export function groups(rows, by = "repo") {
   return [...m].map(([repo, rs]) => ({ repo, rows: rs }));
 }
 
-export const groupOf = (r, by) => GROUP[by](r);
+// Working sessions need nothing from you, so where the status decides, they start folded into one line.
+const startsFolded = (by, key) => (by === "none" || by === "status") && key === "working";
+
+// The groups with their folded state (folds: "grouping:group" -> folded, as set by hand). The flat
+// list has the working ones as a group of their own, on top. Under a filter nothing starts folded
+// (what was searched for is shown); a fold set by hand holds. A folded group keeps the chosen
+// session (`selected`, an address) in sight: a change of status must not move the choice, and the
+// keys, to another one. Whoever folds by hand drops the choice first.
+export function sections(rows, by, { folds = new Map(), filtered = false, selected = null } = {}) {
+  const folded = (key) => folds.get(`${by}:${key}`) ?? (!filtered && startsFolded(by, key));
+  const kept = (list) => list.filter((r) => r.address === selected);
+  if (by !== "none") return groups(rows, by).map((g) => ({ ...g, folded: folded(g.repo), kept: kept(g.rows) }));
+  const working = rows.filter((r) => r.status === "working");
+  if (filtered || !working.length) return [{ repo: "", rows, folded: false }];
+  const rest = rows.filter((r) => r.status !== "working");
+  const shut = folded("working");
+  return [{ repo: "working", rows: working, folded: shut, kept: kept(working) }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
+}
+
+// The fold key: opens every folded group, else folds the chosen row's (flat list: the working one).
+export function foldKey(folds, list, by, chosen) {
+  const out = new Map(folds);
+  const shut = list.filter((g) => g.folded);
+  for (const g of shut) out.set(`${by}:${g.repo}`, false);
+  if (!shut.length) {
+    const g = by === "none" ? list.find((g) => g.repo === "working") : list.find((g) => g.rows.includes(chosen));
+    if (g) out.set(`${by}:${g.repo}`, true);
+  }
+  return out;
+}
+
+export const HIGHLIGHT_MS = 3000;
+
+// Records each agent's status in `seen` (address -> { status, at }); true when one changed since
+// last looked. The first sight of an agent is no change.
+export function noteStatus(seen, agents, now) {
+  let any = false;
+  for (const { address, status } of agents) {
+    const was = seen.get(address);
+    if (was?.status === status) continue;
+    seen.set(address, { status, at: was ? now : 0 });
+    any ||= Boolean(was);
+  }
+  return any;
+}
+
+export const justChanged = (seen, address, now) => now - (seen.get(address)?.at || -Infinity) < HIGHLIGHT_MS;
+
+// The list as drawn: each named group's heading, then its rows.
+export function listItems(groups) {
+  return groups.flatMap((group) => [
+    ...(group.repo ? [{ group, folded: Boolean(group.folded) }] : []),
+    ...(group.folded ? group.kept ?? [] : group.rows).map((row) => ({ row, group })),
+  ]);
+}
+
+// The first item to draw: `first`, moved so that item `at` ends within `limit` (size(i): item i's
+// height). A window starting inside a group has its heading stuck above, of the height of item 0.
+export function scrollTo(items, first, at, size, limit) {
+  let top = at;
+  while (top > 0 && !items[top - 1].row) top--;
+  let from = Math.max(0, Math.min(first, top));
+  const height = (f) => {
+    let h = items[f]?.row && items[f].group.repo ? size(0) : 0;
+    for (let i = f; i <= at; i++) h += size(i);
+    return h;
+  };
+  while (from < at && height(from) > limit) from++;
+  return from;
+}
 
 // Damerau-Levenshtein distance (neighbours swapped count as one typo).
 function typos(a, b) {
@@ -372,18 +530,56 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
-// The filter box's text -> the tokens (s: p: t: st: -status age:) and the free text left over.
+const CHIP_KEYS = { "s:.": "alt-s", "-working": "alt-w" };
+
+// What a chip reads; "−work" negated is just the working ones.
+export const chipLabel = (token, label, not) => (!not ? label : token === "-working" ? "working" : `¬ ${label}`);
+
+// What a chip's hover says.
+export function chipTip(token) {
+  const other = negate(token);
+  return [token, CHIP_KEYS[token], other ? `alt/right-click: ${other}` : "click for the next age"].filter(Boolean).join(" · ");
+}
+
+// Chips used less than the rest, folded behind "+N more" on a narrow panel.
+const RARE = /^(t:|tp:|p:[34-]$|st:(idle|done)$)/;
+
+// The chip groups to show, and how many are folded away. One that is on (or negated) always shows.
+export function foldChips(groups, { narrow, more, filter }) {
+  const on = (token) => hasToken(filter, token) || Boolean(negate(token) && hasToken(filter, negate(token)));
+  const rare = (token) => narrow && RARE.test(token) && !on(token);
+  const hidden = groups.flat().filter(([token]) => rare(token)).length;
+  return { groups: more ? groups : groups.map((g) => g.filter(([token]) => !rare(token))), hidden };
+}
+
+// A topic as one word of the filter box.
+export const topicSlug = (topic) => String(topic ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean).join("-");
+
+// The n most used topics, as [slug, name]; ties by name.
+export function topTopics(rows, n) {
+  const seen = new Map();
+  for (const { topic } of rows) {
+    const slug = topicSlug(topic);
+    if (slug) seen.set(slug, { name: topic, count: (seen.get(slug)?.count ?? 0) + 1 });
+  }
+  return [...seen].sort(([a, x], [b, y]) => y.count - x.count || a.localeCompare(b)).slice(0, n).map(([slug, { name }]) => [slug, name]);
+}
+
+// The filter box's text -> the tokens (s: p: t: st: tp: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0 };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [], topics: [], noTopics: [] };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, key, value] = /^(s|p|t|st|age):(.*)$/.exec(w) ?? [];
+    const [, no, key, value] = /^(-?)(s|p|t|st|age|tp):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
-    if (key === "s") q.spaces.push(...values);
-    else if (key === "p") q.prio.push(...values.filter((v) => /^[1-4-]$/.test(v)));
-    else if (key === "t") q.tier.push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
+    if (key === "s") (no ? q.noSpaces : q.spaces).push(...values);
+    else if (key === "p") (no ? q.noPrio : q.prio).push(...values.filter((v) => /^[1-4-]$/.test(v)));
+    else if (key === "t") (no ? q.noTier : q.tier).push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
+    else if (key === "tp") (no ? q.noTopics : q.topics).push(...values);
+    // A status is negated as -done; -st: and -age: mean nothing.
+    else if (no) continue;
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
@@ -401,20 +597,53 @@ export function parseQuery(filter) {
 // A row with no known reply time is never "older than".
 export function select(rows, filter, { here = null, now = 0 } = {}) {
   const q = parseQuery(filter);
+  // With the current space unknown, "." limits nothing: not itself, not its negation.
   const inSpace = (r, s) => (s === "." ? !here || r.spaceId === here : String(r.space ?? "").toLowerCase().startsWith(s));
+  const out = (r, s) => !(s === "." && !here) && inSpace(r, s);
   return rows.filter((r) =>
     (!q.spaces.length || q.spaces.some((s) => inSpace(r, s))) &&
     (!q.prio.length || q.prio.includes(String(r.prio ?? "-"))) &&
     (!q.tier.length || q.tier.includes(String(r.tier ?? "-"))) &&
     (!q.status.length || q.status.includes(r.status)) &&
     !q.not.includes(r.status) &&
+    !q.noSpaces.some((s) => out(r, s)) &&
+    !q.noPrio.includes(String(r.prio ?? "-")) &&
+    !q.noTier.includes(String(r.tier ?? "-")) &&
+    (!q.topics.length || q.topics.includes(topicSlug(r.topic))) &&
+    !q.noTopics.includes(topicSlug(r.topic)) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
     matches(r, q.text));
 }
 
 // The kind of a chip's token that only one value of counts at a time, if any.
-const kindOf = (token) => ["p:", "age:", "s:"].find((k) => token.startsWith(k));
+// Kinds whose values add up share one word (p:1,2); age and space take one chip at a time.
+const UNION = { "p:": "prio", "t:": "tier", "st:": "status", "-p:": "noPrio", "-t:": "noTier", "tp:": "topics", "-tp:": "noTopics" };
+const unionOf = (token) => Object.keys(UNION).find((k) => token.startsWith(k));
+const kindOf = (token) => unionOf(token) ?? ["age:", "s:"].find((k) => token.startsWith(k));
 const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
+
+const AGES = ["age:>1h", "age:>1d", "age:>7d"];
+
+// The age: token in the box, else null.
+export const ageToken = (filter) => String(filter ?? "").toLowerCase().split(/\s+/).findLast((w) => w.startsWith("age:") && parseQuery(w).age) ?? null;
+
+// The box's text after a click on the age chip: >1h, >1d, >7d, off.
+export function cycleAge(filter) {
+  const now = ageToken(filter);
+  const next = now ? AGES[AGES.indexOf(now) + 1 || AGES.length] : AGES[0];
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !w.toLowerCase().startsWith("age:"));
+  return [...words, ...(next ? [next] : [])].join(" ");
+}
+
+export const hasFilter = (filter) => String(filter ?? "").trim() !== "";
+
+// The token that filters the opposite, or null (an age has none). A status is negated as -done.
+export function negate(token) {
+  if (token.startsWith("age:")) return null;
+  if (token.startsWith("st:")) return `-${token.slice(3)}`;
+  if (STATUSES.includes(token.slice(1)) && token[0] === "-") return `st:${token.slice(1)}`;
+  return token[0] === "-" ? token.slice(1) : `-${token}`;
+}
 
 // How many rows each chip would show: its token in place of its kind's, the other filters as they are.
 export function chipCounts(rows, filter, tokens, opts) {
@@ -422,27 +651,50 @@ export function chipCounts(rows, filter, tokens, opts) {
   // The free text is matched once, not once per chip.
   const hits = rows.filter((r) => matches(r, text));
   const free = new Set(text.split(" "));
-  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w));
-  return tokens.map((token) => select(hits, [...words.filter((w) => !ofKind(w, token)), token].join(" "), opts).length);
+  const words = String(filter ?? "").split(/\s+/).filter((w) => w && !free.has(w)).join(" ");
+  return tokens.map((token) => {
+    // Negations of other values stay; only this token's opposite goes.
+    const other = negate(token);
+    const kept = (other && hasToken(words, other) ? toggleToken(words, other) : words).split(" ")
+      .filter((w) => w && (token[0] === "-" || !ofKind(w, token)));
+    return select(hits, [...kept, token].join(" "), opts).length;
+  });
+}
+
+// The colour of what a chip filters, as the cards show it; muted (`old`) where they show none.
+export function chipHue(token, { prio, status, here, tier, recent, old }) {
+  const [, key, value] = /^(\w+):(.*)$/.exec(token) ?? [];
+  if (key === "p") return prio[value - 1] ?? old;
+  if (key === "st") return status[value] ?? old;
+  if (key === "s") return here;
+  if (key === "t") return tier;
+  if (key === "age") return value === ">1h" ? recent : old;
+  return status[token.slice(1)] ?? old;
 }
 
 // Whether a chip's token is in the filter text.
 export function hasToken(filter, token) {
-  if (token.startsWith("p:")) return parseQuery(filter).prio.includes(token.slice(2));
+  const kind = unionOf(token);
+  if (kind) return parseQuery(filter)[UNION[kind]].includes(token.slice(kind.length));
   return String(filter ?? "").toLowerCase().split(/\s+/).includes(token);
 }
 
-// The filter text with a chip's token switched. The priorities share one p:, there is one age:, and the
-// "here" chip replaces other spaces (only the current one).
+// The filter text with a chip's token switched. Priorities, tiers and statuses share one p:, t: and
+// st:, there is one age:, and the "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
+  const other = negate(token);
+  return flip(other && hasToken(filter, other) ? flip(filter, other) : filter, token);
+}
+
+function flip(filter, token) {
   const on = hasToken(filter, token);
   const kind = kindOf(token);
   const words = String(filter ?? "").split(/\s+/).filter(Boolean).filter((w) => !ofKind(w, token));
-  if (kind === "p:") {
-    const v = token.slice(2);
-    const set = parseQuery(filter).prio.filter((p) => p !== v);
+  if (unionOf(token)) {
+    const v = token.slice(kind.length);
+    const set = parseQuery(filter)[UNION[kind]].filter((x) => x !== v);
     if (!on) set.push(v);
-    if (set.length) words.push(`p:${[...new Set(set)].sort().join(",")}`);
+    if (set.length) words.push(kind + [...new Set(set)].sort().join(","));
   } else if (!on) words.push(token);
   return words.join(" ");
 }
