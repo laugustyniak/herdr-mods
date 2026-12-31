@@ -19,6 +19,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   chosen card is brighter (9.5%) with an accent border; a marked one has a `✓`
   and a half-strength accent border. No coloured fills. Steps are worked out
   from `popover` and `foreground`: a theme's hover may be see-through.
+- Under line 1, where the agent's screen says it (`contextOf`: `ctx A / B tok`
+  or `339.6K (79%)` in the last 10 lines), a 2 px bar of the context used, amber
+  (ansi3) from 80%. The screen is read again only when the agent has moved on.
 - Line 1: a colored status dot, the agent's icon (`program.icon` of `agents()`,
   one muted colour), the short name (`short` label, else tab name;
   14.5 semibold, bold when it needs you), the time since its last reply ("4m

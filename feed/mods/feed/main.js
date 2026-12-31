@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, contextOf, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -535,10 +535,16 @@ export default class Feed extends View {
         else text = lastAssistantText(rest.join("\n"));
       }
     }
+    // The screen's end is read for two things: the context bar (again only when the agent has moved
+    // on) and, when nothing else says anything, its words.
+    const moved = prev.ctx === undefined || got.status_ms !== prev.since || (key !== null && key !== prev.key);
+    let screen = null;
+    const readScreen = async () => (screen ??= (await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout ?? "");
+    const ctx = moved && a.program?.agent ? contextOf(await readScreen()) : prev.ctx ?? null;
     // The transcript said nothing: Claude's status message, then the end of the screen.
     // Then the next round reads again (key null), to see a changed message.
     if (!text) [text, clipped, from, key] = [got.status?.msg ?? "", false, "status", null];
-    if (!text) [text, from] = [screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout), "screen"];
+    if (!text) [text, from] = [screenText(await readScreen()), "screen"];
     // Everything the list shows is worked out here, so drawing it is only formatting.
     const found = await this.findRepo(machine, cwd);
     const place = this.repos.get(`${machine ?? ""}|${cwd}`) ?? (cwd ? placeOf("", cwd) : null);
@@ -557,9 +563,10 @@ export default class Feed extends View {
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
+      ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -589,6 +596,7 @@ export default class Feed extends View {
         done: s.done ?? "",
         snooze: s.snooze ?? "",
         note: s.note ?? "",
+        ctx: s.ctx ?? null,
       };
     });
   }
@@ -604,7 +612,7 @@ export default class Feed extends View {
 
   // About how tall a card is, for the window the list shows.
   height(r) {
-    const shown = this.page && !this.compact ? r : { text: r.text, note: this.page ? r.note : "" };
+    const shown = this.page && !this.compact ? r : { text: r.text, ctx: r.ctx, note: this.page ? r.note : "" };
     return rowHeight(shown, charsPerLine(this.wide()), this.reportLines()) + GAP;
   }
 
@@ -679,6 +687,9 @@ export default class Feed extends View {
             el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
               .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
       )
+      // How full the context is, where the agent says; colour only in the bar, amber from 80%.
+      .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
+        .child(div().h(2).rounded(1).w(`${r.ctx}%`).bg(r.ctx >= 80 ? o.t.ansi3 : o.t.dim)))))
       .child(this.where(o, r))
       .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * this.reportLines()).overflow_hidden().text_color(o.muted)
         .when(!report, (el) => el.italic()).child(report || "…"))

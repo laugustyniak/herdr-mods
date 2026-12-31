@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -601,4 +601,19 @@ test("foldKey: unfolds everything, else folds the chosen row's group", () => {
   assert.deepEqual(next(new Map([["none:working", false]]), "none", mixed, mixed[1]), [["none:working", true]]);
   const rows = [{ address: "1", repo: "a" }, { address: "2", repo: "b" }];
   assert.deepEqual(next(new Map(), "repo", rows, rows[1]), [["repo:b", true]]);
+});
+
+test("contextOf reads the percentage off the agent's status bar", () => {
+  assert.equal(contextOf("text\n  me · Opus 5.6·high ctx 395 000 / 500 000 tok $9.64"), 79);
+  assert.equal(contextOf("│ ~/repo:main   339.6K (81%) · 99.8% cache │\nctrl+p commands"), 81);
+  assert.equal(contextOf("The disk is 79% full."), null);
+  assert.equal(contextOf("ctx 1 000 / 0 tok"), null);
+  // Only the bars at the bottom count, not one quoted higher up.
+  assert.equal(contextOf(`ctx 1 / 2 tok\n${"line\n".repeat(12)}`), null);
+});
+
+test("rowHeight makes room for the context bar", () => {
+  const per = charsPerLine(486);
+  assert.equal(rowHeight({ text: "x", ctx: 0 }, per) - rowHeight({ text: "x" }, per), 7);
+  assert.equal(rowHeight({ text: "x", ctx: null }, per), rowHeight({ text: "x" }, per));
 });

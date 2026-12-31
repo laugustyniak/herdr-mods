@@ -47,6 +47,15 @@ const BARS = [
   /^S \d+·\d+h\s+A \d+\s+M \d+/,
 ];
 
+// How full the agent's context is, in percent, from the status bar at the bottom of its screen:
+// "ctx 276 078 / 500 000 tok" or "339.6K (79%)". Null when it says neither.
+export function contextOf(raw) {
+  const tail = String(raw ?? "").trimEnd().split("\n").slice(-10).join("\n");
+  const [, used, max] = /\bctx ([\d ]+?) \/ ([\d ]+?) tok\b/.exec(tail) ?? [];
+  const percent = max ? (100 * Number(used.replaceAll(" ", ""))) / Number(max.replaceAll(" ", "")) : Number(/\d[KM] \((\d{1,3})%\)/.exec(tail)?.[1] ?? NaN);
+  return Number.isFinite(percent) ? Math.min(100, Math.round(percent)) : null;
+}
+
 // What is left of a terminal's last lines without frames, prompts, status bars and blanks.
 export function screenText(raw) {
   return String(raw ?? "")
@@ -195,9 +204,9 @@ export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.
 
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
 // is (39), the report, then the note and the reason where shown, 5 px between each.
-export function rowHeight({ text = "", note = "", reason = "" }, perLine, reportLines = REPORT_LINES) {
+export function rowHeight({ text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0);
+  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 
 export function ago(ms, now) {
