@@ -305,6 +305,7 @@ export default class Feed extends View {
         ...s,
         prio: prioOf(t),
         short: t?.labels?.short ?? "",
+        topic: t?.labels?.topic ?? "",
         reason: t?.labels?.["prio.reason"] ?? "",
         done: t?.labels?.["triage.done"] ?? "",
         snooze: t?.labels?.["triage.snooze"] ?? "",
@@ -387,13 +388,14 @@ export default class Feed extends View {
       prio: prioOf(got),
       short: got.labels?.short ?? "",
       title: got.title ?? "",
+      topic: got.labels?.topic ?? "",
       reason: got.labels?.["prio.reason"] ?? "",
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "branch", "repo", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "branch", "repo", "done", "snooze", "note"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -413,6 +415,7 @@ export default class Feed extends View {
         since: s.since ?? 0,
         prio: s.prio ?? null,
         short: s.short ?? "",
+        topic: s.topic ?? "",
         reason: s.reason ?? "",
         done: s.done ?? "",
         snooze: s.snooze ?? "",

@@ -198,3 +198,11 @@ test("groups by space, priority, status, none", () => {
   assert.deepEqual(groups(sorted, "none").map((g) => g.rows.length), [3]);
   assert.deepEqual(groups([], "none"), []);
 });
+
+test("matches tolerates typos by word length, every word has to match", () => {
+  const r = { repo: "herdr-mods", space: "work", tab: "t1", branch: "feat/12-ai-tax-etl", text: "Migracja bazy gotowa.", topic: "billing" };
+  for (const f of ["hedr", "migarcja", "ai-txa", "migracj bazy", "billnig", "etl work"]) assert.ok(matches(r, f), f);
+  // Under four letters there is no tolerance; over it one typo, over seven two.
+  for (const f of ["wrk", "hxdx", "migarcja zzz", "mxgxxcja"]) assert.ok(!matches(r, f), f);
+  assert.ok(matches({ text: "deployment" }, "depolymnet"));
+});

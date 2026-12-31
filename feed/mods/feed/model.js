@@ -137,9 +137,44 @@ export function groups(rows, by = "repo") {
 
 export const groupOf = (r, by) => GROUP[by](r);
 
+// Damerau-Levenshtein distance (neighbours swapped count as one typo).
+function typos(a, b) {
+  let before, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], before[j - 2] + 1);
+    }
+    [before, prev] = [prev, cur];
+  }
+  return prev[b.length];
+}
+
+// The words a typo is measured against: whole ones, their hyphen parts and runs of parts
+// ("12-ai-tax-etl" holds "ai-tax").
+function wordsOf(hay) {
+  const out = new Set();
+  for (const word of hay.split(/[^\p{L}\p{N}_-]+/u)) {
+    const parts = word.split(/[-_]/);
+    for (let i = 0; i < parts.length; i++)
+      for (let j = i + 1; j <= parts.length; j++) out.add(parts.slice(i, j).join("-"));
+  }
+  out.delete("");
+  return [...out];
+}
+
+// Every word of the filter is in the row, or nearly: one typo in a word of 4-7 letters, two from 8.
 export function matches(r, filter) {
-  const f = (filter ?? "").trim().toLowerCase();
-  return !f || [r.repo, r.space, r.tab, r.branch, r.text, r.short].join(" ").toLowerCase().includes(f);
+  const asked = String(filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!asked.length) return true;
+  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic].join(" ").toLowerCase();
+  let words;
+  return asked.every((w) => {
+    if (hay.includes(w)) return true;
+    const max = w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
+    return max > 0 && (words ??= wordsOf(hay)).some((h) => Math.abs(h.length - w.length) <= max && typos(w, h) <= max);
+  });
 }
 
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.

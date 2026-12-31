@@ -22,7 +22,10 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
 ## How it behaves
 
-- Type to filter (repo, space, tab, text, short name). Up/Down move, Enter goes
+- Type to filter (repo, space, tab, branch, text, short name, `topic` label).
+  Every word must match: as a substring, else with one typo in a word of 4-7
+  letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
+  parts too). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
