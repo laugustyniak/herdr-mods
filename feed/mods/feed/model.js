@@ -516,6 +516,14 @@ export function indexOf(rows, address, was = 0) {
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
+const CHIP_KEYS = { "s:.": "alt-s", "-working": "alt-w" };
+
+// What a chip's hover says.
+export function chipTip(token) {
+  const other = negate(token);
+  return [token, CHIP_KEYS[token], other ? `alt/right-click: ${other}` : "click for the next age"].filter(Boolean).join(" · ");
+}
+
 // Chips used less than the rest, folded behind "+N more" on a narrow panel.
 const RARE = /^(t:|tp:|p:[34-]$|st:(idle|done)$)/;
 

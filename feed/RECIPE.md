@@ -75,6 +75,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   spaces and commas>`.
 - On a panel under 700 px, T1, T2, P3, P4, P-, idle, done and the topics fold
   into "+N more" (`foldChips`); one that is on stays out.
+- A hover on a chip says its token, its key and what negating it gives.
 - "× clear" follows the chips while the box is not empty.
 - Alt-click or right-click on a chip negates it (`-p:1`, `-t:1`, `-s:.`,
   `-done`; `p:-` stays "unrated", `-p:-` is "rated"); the chip reads "¬ P1".
