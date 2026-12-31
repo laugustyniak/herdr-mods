@@ -10,8 +10,9 @@ it different, build it again from here.
 
 A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
-- A filter box. Under it a wrapping row of chips: here, P1, P2, P3, P4, P-,
-  −work, >1d. Each is coloured as what it filters is on the cards (`chipHue`),
+- A filter box. Under it a wrapping row of chips: here, T1, T2 | P1, P2, P3,
+  P4, P- | needs you, idle, done, −work | >1d, a thin divider between groups.
+  Priorities, tiers and statuses add up (`p:1,2`, `t:1,2`, `st:done,idle`). Each is coloured as what it filters is on the cards (`chipHue`),
   text and 1 px border only: on, the hue on both; off, muted with a dot of the
   hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
   sort, the grouping and the active filters.

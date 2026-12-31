@@ -43,7 +43,14 @@ const MONO = "JetBrains Mono";
 const PAGE_SORTS = ["triage", "prio", "recent", "oldest", "status"];
 const SORT_NAME = { triage: "triage", prio: "priority", recent: "newest", oldest: "oldest", status: "status" };
 const GROUPS = ["repo", "space", "worktree", "issue", "topic", "priority", "status", "none"];
-const CHIPS = [["s:.", "here"], ["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"], ["-working", "−work"], ["age:>1d", ">1d"]];
+// Scope, priority, status, age: a thin divider between.
+const CHIP_GROUPS = [
+  [["s:.", "here"], ["t:1", "T1"], ["t:2", "T2"]],
+  [["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"]],
+  [["st:blocked", "needs you"], ["st:idle", "idle"], ["st:done", "done"], ["-working", "−work"]],
+  [["age:>1d", ">1d"]],
+];
+const CHIPS = CHIP_GROUPS.flat();
 const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
@@ -655,7 +662,8 @@ export default class Feed extends View {
   chipRow(o, counts) {
     const hues = { prio: [1, 2, 3, 4].map((p) => readable(prioColor(o.t, p), o.selected, o.fg)), status: o.tones,
       here: o.places.space[1], tier: o.muted, recent: o.ages[1], old: o.muted };
-    const chips = CHIPS.map(([token, label], i) => {
+    const chip = ([token, label]) => {
+      const i = CHIPS.findIndex(([t]) => t === token);
       const on = hasToken(this.filter, token);
       const empty = !on && !counts[i];
       const hue = chipHue(token, hues);
@@ -667,7 +675,8 @@ export default class Feed extends View {
         .when(empty, (el) => el.opacity(0.4))
         .when(!empty, (el) => el.cursor_pointer().hover((el) => el.border_color(hue))
           .on_click(() => (this.chip(token), this.input.focus())));
-    });
+    };
+    const chips = CHIP_GROUPS.flatMap((group, i) => [...(i ? [div().flex_none().w(1).h(14).mx(1).bg(o.line)] : []), ...group.map(chip)]);
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
   }
 

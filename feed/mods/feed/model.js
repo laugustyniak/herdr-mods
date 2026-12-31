@@ -557,7 +557,10 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
 }
 
 // The kind of a chip's token that only one value of counts at a time, if any.
-const kindOf = (token) => ["p:", "age:", "s:"].find((k) => token.startsWith(k));
+// Kinds whose values add up share one word (p:1,2); age and space take one chip at a time.
+const UNION = { "p:": "prio", "t:": "tier", "st:": "status" };
+const unionOf = (token) => Object.keys(UNION).find((k) => token.startsWith(k));
+const kindOf = (token) => unionOf(token) ?? ["age:", "s:"].find((k) => token.startsWith(k));
 const ofKind = (word, token) => (kindOf(token) ? word.toLowerCase().startsWith(kindOf(token)) : word.toLowerCase() === token);
 
 // How many rows each chip would show: its token in place of its kind's, the other filters as they are.
@@ -583,21 +586,22 @@ export function chipHue(token, { prio, status, here, tier, recent, old }) {
 
 // Whether a chip's token is in the filter text.
 export function hasToken(filter, token) {
-  if (token.startsWith("p:")) return parseQuery(filter).prio.includes(token.slice(2));
+  const kind = unionOf(token);
+  if (kind) return parseQuery(filter)[UNION[kind]].includes(token.slice(kind.length));
   return String(filter ?? "").toLowerCase().split(/\s+/).includes(token);
 }
 
-// The filter text with a chip's token switched. The priorities share one p:, there is one age:, and the
-// "here" chip replaces other spaces (only the current one).
+// The filter text with a chip's token switched. Priorities, tiers and statuses share one p:, t: and
+// st:, there is one age:, and the "here" chip replaces other spaces (only the current one).
 export function toggleToken(filter, token) {
   const on = hasToken(filter, token);
   const kind = kindOf(token);
   const words = String(filter ?? "").split(/\s+/).filter(Boolean).filter((w) => !ofKind(w, token));
-  if (kind === "p:") {
-    const v = token.slice(2);
-    const set = parseQuery(filter).prio.filter((p) => p !== v);
+  if (unionOf(token)) {
+    const v = token.slice(kind.length);
+    const set = parseQuery(filter)[UNION[kind]].filter((x) => x !== v);
     if (!on) set.push(v);
-    if (set.length) words.push(`p:${[...new Set(set)].sort().join(",")}`);
+    if (set.length) words.push(kind + [...new Set(set)].sort().join(","));
   } else if (!on) words.push(token);
   return words.join(" ");
 }

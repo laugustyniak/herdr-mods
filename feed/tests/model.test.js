@@ -636,3 +636,13 @@ test("chipHue: each chip the colour of what it filters", () => {
   assert.deepEqual(["st:blocked", "st:done", "st:idle", "-working"].map(of), ["b", "d", "i", "w"]);
   assert.deepEqual(["s:.", "t:2", "age:>1h", "age:>1d", "tp:x"].map(of), ["h", "t", "r", "o", "o"]);
 });
+
+test("status and tier chips add up like the priorities", () => {
+  assert.equal(toggleToken("st:idle x", "st:done"), "x st:done,idle");
+  assert.equal(toggleToken("st:done,idle", "st:done"), "st:idle");
+  assert.equal(toggleToken("t:1", "t:2"), "t:1,2");
+  assert.ok(hasToken("st:done,idle", "st:idle") && hasToken("t:1,2", "t:2") && !hasToken("t:1", "t:2"));
+  const rows = [{ status: "idle", tier: 1 }, { status: "done", tier: 2 }];
+  assert.deepEqual(chipCounts(rows, "st:idle", ["st:idle", "st:done"], { now: NOW }), [1, 1]);
+  assert.deepEqual(chipCounts(rows, "t:1", ["t:1", "t:2"], { now: NOW }), [1, 1]);
+});
