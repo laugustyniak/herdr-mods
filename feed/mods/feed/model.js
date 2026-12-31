@@ -213,11 +213,47 @@ export const REPORT_LINES = 3;
 // borders and indent take 83 px, a 13px letter a little under 6.3.
 export const charsPerLine = (width) => Math.max(30, Math.floor((width - 83) / 6.3));
 
+// The persona's suggestion under the next line: its pick among the reply's options (outlined) and
+// why, or that the answer is yours. Null when there is nothing to choose.
+export function suggestionOf({ pick = "", persona = "", why = "", human = "" }) {
+  if (human === "1") return { pick, line: "you decide" };
+  return pick ? { pick, line: [persona, why].filter(Boolean).join(": ") } : null;
+}
+
+// The decide: token a row answers to. "auto" only when the labels say the pick needs no human.
+export function decideOf({ pick = "", human = "" }) {
+  return human === "1" ? "human" : pick && human === "0" ? "auto" : "";
+}
+
+// What a tile says under where it is. The next line (label `next`) leads; the report and the
+// priority reason follow on the chosen tile and in comfortable density, and a compact tile without
+// a next line shows one line of the report. `text` null: no report at all. Note and reason are the
+// page's (the popup says the chosen row's reason in its footer). `wrap`: lines the next line takes.
+export function tileParts(r, { compact, on = false, page = false }) {
+  const { next = "", text = "", note = "", reason = "", ctx = null } = r;
+  const long = !compact || on;
+  return {
+    next, wrap: on ? 2 : 1,
+    suggest: suggestionOf(r),
+    text: long ? (text || !next ? text : null) : next ? null : text,
+    lines: long ? REPORT_LINES : 1,
+    note: page ? note : "",
+    reason: long && page ? reason : "",
+    ctx,
+  };
+}
+
+// Lines the next line takes, at most `wrap`. With slack: a sentence near the estimate may wrap, and
+// its height is fixed, so the end would be cut without a sign.
+export const nextLines = (next, wrap, perLine) => Math.min(wrap, Math.max(1, Math.ceil(next.length / Math.max(1, perLine - 12))));
+
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
-// is (39), the report, then the note and the reason where shown, 5 px between each.
-export function rowHeight({ text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
+// is (39), then the next line, the suggestion, the report, the note and the reason where shown, 5 px
+// between each.
+export function rowHeight({ next = "", wrap = 1, suggest = null, text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + lines(text, reportLines) * 19.5 + 10 + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
+  return 22 + 23 + 39 + 5 + (next ? 5 + nextLines(next, wrap, perLine) * 19.5 : 0) + (suggest ? 5 + 20 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
+    + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 
 export function ago(ms, now) {
@@ -275,6 +311,19 @@ export function focusWords(text) {
 export function focusHit(r, words) {
   const hay = [r.name, r.repo, r.branch, r.space, r.text].filter(Boolean).join(" ").toLowerCase();
   return words.some((w) => hay.includes(w));
+}
+
+// What the tile says from the session's labels, as flat strings: `next` (herdr-prio), one sentence
+// on what it needs; decide.* (herdr-decide), the persona's choice among the reply's options.
+export function adviceOf(labels) {
+  const at = (key) => String(labels?.[key] ?? "").replace(/\s+/g, " ").trim();
+  return {
+    next: at("next"),
+    pick: /^[abc]$/.test(at("decide.pick")) ? at("decide.pick") : "",
+    persona: at("decide.persona"),
+    why: at("decide.reason"),
+    human: at("decide.human"),
+  };
 }
 
 // A tier label ("1", "T1", 1) as 1..9, else null (as in deck).
@@ -423,7 +472,7 @@ function wordsOf(hay) {
 export function matches(r, filter) {
   const asked = String(filter ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!asked.length) return true;
-  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic].join(" ").toLowerCase();
+  const hay = [r.repo, r.space, r.tab, r.branch, r.text, r.short, r.topic, r.next].join(" ").toLowerCase();
   let words;
   return asked.every((w) => {
     if (hay.includes(w)) return true;
@@ -565,19 +614,20 @@ export function topTopics(rows, n) {
   return [...seen].sort(([a, x], [b, y]) => y.count - x.count || a.localeCompare(b)).slice(0, n).map(([slug, { name }]) => [slug, name]);
 }
 
-// The filter box's text -> the tokens (s: p: t: st: tp: -status age:) and the free text left over.
+// The filter box's text -> the tokens (s: p: t: st: tp: decide: -status age:) and the free text left over.
 // A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
 export function parseQuery(filter) {
-  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [], topics: [], noTopics: [] };
+  const q = { text: "", spaces: [], prio: [], tier: [], status: [], not: [], age: 0, noSpaces: [], noPrio: [], noTier: [], topics: [], noTopics: [], decide: [], noDecide: [] };
   const rest = [];
   for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
     const w = word.toLowerCase();
-    const [, no, key, value] = /^(-?)(s|p|t|st|age|tp):(.*)$/.exec(w) ?? [];
+    const [, no, key, value] = /^(-?)(s|p|t|st|age|tp|decide):(.*)$/.exec(w) ?? [];
     const values = value?.split(",").filter(Boolean);
     if (key === "s") (no ? q.noSpaces : q.spaces).push(...values);
     else if (key === "p") (no ? q.noPrio : q.prio).push(...values.filter((v) => /^[1-4-]$/.test(v)));
     else if (key === "t") (no ? q.noTier : q.tier).push(...values.map((v) => (v === "-" ? v : String(tierOf(v) ?? ""))).filter(Boolean));
     else if (key === "tp") (no ? q.noTopics : q.topics).push(...values);
+    else if (key === "decide") (no ? q.noDecide : q.decide).push(...values.filter((v) => v === "auto" || v === "human"));
     // A status is negated as -done; -st: and -age: mean nothing.
     else if (no) continue;
     else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
@@ -611,6 +661,8 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
     !q.noTier.includes(String(r.tier ?? "-")) &&
     (!q.topics.length || q.topics.includes(topicSlug(r.topic))) &&
     !q.noTopics.includes(topicSlug(r.topic)) &&
+    (!q.decide.length || q.decide.includes(decideOf(r))) &&
+    !q.noDecide.includes(decideOf(r)) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
     matches(r, q.text));
 }

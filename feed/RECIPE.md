@@ -42,13 +42,27 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   get hues as far as can be from the status and priority colours and from each
   other (`farHues`), the directory the theme's steel blue (ansi4, not
   saturated). A hash of the value picks one of three shades (`shades`).
-- Then the report, at most 3 lines, cut from the front (the question is at the
-  end), muted; in page mode the note, and the priority reason on one line.
+- Then the next line (label `next`, written by herdr-prio: one sentence on what
+  the session needs), text colour, one line cut at the end (two on the chosen
+  card). Then the report, at most 3 lines, cut from the front (the question is at
+  the end), muted; in page mode the note, and the priority reason on one line.
+  Without a `next` label the report is the line. `tileParts` in `model.js` says
+  what a card shows, for drawing and for its height alike.
+- Persona suggestion (labels written by herdr-decide: `decide.pick` `a|b|c|none`,
+  `decide.reason`, `decide.persona`, `decide.human` `1|0`): under the next line,
+  small `a b c` buttons in both densities, the persona's pick with a 1 px accent
+  border and accent text (no fills), and on the same line, muted,
+  `<persona>: <reason>`; with `decide.human=1` it says "you decide" instead. Shown
+  when there is a pick (`a`, `b` or `c`) or `decide.human=1`; without the labels
+  nothing changes. A click on a letter selects the card and lights the letter (a
+  second click takes it back); it does not open the session and sends nothing.
+  Next step, not built: send the chosen letter to the session.
 - Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
   fades with age: text colour under an hour, halfway to muted under a day,
   then muted (`freshColor`).
-- Density: `alt-c` switches comfortable (report of 3 lines, reason) and compact
-  (1 line, no reason); kept in `localStorage`.
+- Density: `alt-c` switches comfortable (next line, report of 3 lines, reason)
+  and compact (only the next line, else 1 line of the report; no reason); the
+  chosen card is always comfortable. Kept in `localStorage`.
 - Grouping puts a small heading with a count and a rule above each group; the
   heading of the first row drawn stays on top while the list moves.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
@@ -62,14 +76,18 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 
 ## How it behaves
 
-- Type to filter (repo, space, tab, branch, text, short name, `topic` label).
+- Type to filter (repo, space, tab, branch, text, short name, `topic` and
+  `next` labels).
   Every word must match: as a substring, else (words without digits) with one
   typo in a word of 4-7 letters and two from 8 (Damerau-Levenshtein against the row's words, hyphen
   parts too). Up/Down move, Enter goes
   to the agent (`agent.focus {terminal}`, any machine) and closes, Esc closes.
+  One click on a card does what Enter does, and selects it; ctrl- or shift-click
+  only marks it.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
-  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `st:blocked,idle,done` (`blocked` is "needs you"),
+  and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `decide:auto` (a pick
+  and `decide.human=0`) and `decide:human` (`decide.human=1`), typed only, `st:blocked,idle,done` (`blocked` is "needs you"),
   `-working` (any status), `age:>1d` (no reply for longer; units m h d w;
   unknown reply time never matches). Different kinds must all hold, values of
   one kind are alternatives. A half-typed token is ignored.
@@ -156,7 +174,9 @@ Popup behaviour is unchanged.
   the `triage.note` label and the `prio.reason`.
 - The page is a permanent block beside the terminals, so it never takes the
   keyboard by itself: not on open, not after a blur. A click on the filter box,
-  a row or a chip gives it the keyboard (the popup takes it and keeps it).
+  a chip, or a ctrl/shift-click on a row gives it the keyboard; a plain click on a
+  row opens the agent and leaves the keyboard there (the popup takes it and keeps
+  it while open).
 - `alt-d` sets `triage.done=<today>`, `alt-p` `triage.snooze=<tomorrow>`,
   `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
   Esc cancels), `alt-r` re-ranks. Labels are written with `hc label <addr>`,

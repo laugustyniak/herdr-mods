@@ -4,7 +4,7 @@
 // tab cycles the grouping (alt-g on the page; repo, space, worktree, issue, topic,
 // priority, status, none; staying on topic runs prop topics,
 // default herdr-prio --topics, when no row has one), ctrl-s the sort, alt-1..4 rate it. Chips under the
-// filter box add or remove its tokens (s: p: t: st: -status age:); alt-s the current space, alt-w no working,
+// filter box add or remove its tokens (s: p: t: st: -status age:; decide: is typed); alt-s the current space, alt-w no working,
 // alt-v the next saved view (all, decide, cleanup, here; prop views). alt-c switches compact and
 // comfortable, alt-z (or a click on a heading) folds groups; working starts folded. alt-m (or
 // ctrl/shift-click) marks rows, alt-a all shown, alt-u none; priority, done, snooze and close then act on the marked
@@ -26,7 +26,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -104,6 +104,8 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
+    // Option letters clicked on a card, by "address reply-time": a new reply has new options.
+    this.letters = new Map();
     this.seen = new Map();
     const p = props() ?? {};
     this.page = p.mode === "page";
@@ -485,6 +487,7 @@ export default class Feed extends View {
         done: t?.labels?.["triage.done"] ?? "",
         snooze: t?.labels?.["triage.snooze"] ?? "",
         note: t?.labels?.["triage.note"] ?? "",
+        ...adviceOf(t?.labels),
         since: s.since || t?.status_ms || 0,
         branch: p?.branch ?? null,
         cwd: s.cwd ?? cwd,
@@ -591,10 +594,11 @@ export default class Feed extends View {
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
+      ...adviceOf(got.labels),
       ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -625,6 +629,11 @@ export default class Feed extends View {
         snooze: s.snooze ?? "",
         note: s.note ?? "",
         ctx: s.ctx ?? null,
+        next: s.next ?? "",
+        pick: s.pick ?? "",
+        persona: s.persona ?? "",
+        why: s.why ?? "",
+        human: s.human ?? "",
       };
     });
   }
@@ -634,14 +643,14 @@ export default class Feed extends View {
     return this.width / (Number(settings()?.zoom) || 1);
   }
 
-  reportLines() {
-    return this.compact ? 1 : REPORT_LINES;
+  parts(r, on) {
+    return tileParts(r, { compact: this.compact, on, page: this.page });
   }
 
   // About how tall a card is, for the window the list shows.
-  height(r) {
-    const shown = this.page && !this.compact ? r : { text: r.text, ctx: r.ctx, note: this.page ? r.note : "" };
-    return rowHeight(shown, charsPerLine(this.wide()), this.reportLines()) + GAP;
+  height(r, on) {
+    const parts = this.parts(r, on);
+    return rowHeight(parts, charsPerLine(this.wide()), parts.lines) + GAP;
   }
 
   // Where a session is: status, host, repo, space/tab, then branch (and worktree) and folder. Each
@@ -716,14 +725,43 @@ export default class Feed extends View {
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(chips);
   }
 
+  // The reply's options as small letters, the persona's pick outlined, and why. A click only selects
+  // the card and lights the letter: nothing is sent to the session.
+  suggestion(o, r, { pick, line }) {
+    const key = `${r.address} ${r.since}`;
+    const letter = (l) => {
+      const chosen = this.letters.get(key) === l;
+      return div().id(`fd-pick-${r.address}-${l}`).flex_none().w(20).h(20).flex().items_center().justify_center().rounded(5)
+        .text_size(11.5).font_family(MONO).border(1).border_color(l === pick ? o.t.accent : chosen ? o.fg : o.line)
+        .text_color(l === pick ? o.accent : chosen ? o.fg : o.muted).when(chosen, (el) => el.font_bold())
+        .cursor_pointer().hover((el) => el.bg(o.raised))
+        // Neither the press nor the click reaches the card, which would open the session.
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          if (chosen) this.letters.delete(key);
+          else this.letters.set(key, l);
+          this.sel = r.address;
+          if (this.page) this.input.focus();
+          cx.notify();
+        })
+        .child(l);
+    };
+    return h_flex().flex_none().pl(17).h(20).gap(4).items_center()
+      .children(["a", "b", "c"].map(letter))
+      .child(div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
+  }
+
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   row(o, r, sel, now) {
     const on = r === sel;
     const marked = this.marks.has(r.address);
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     const surface = on ? o.selected : o.card;
+    const parts = this.parts(r, on);
+    const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
-    const report = clipStart(r.text, charsPerLine(this.wide()) * this.reportLines() - 8);
+    const report = parts.text == null ? null : clipStart(parts.text, perLine * parts.lines - 8);
     return v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
@@ -740,12 +778,16 @@ export default class Feed extends View {
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
-        if (marking) this.toggleMark(r.address);
-        else if (on) return this.go(r);
+        // The second click of a double click lands on whatever moved under the cursor: never an open.
+        if (!marking && e?.click_count > 1) return;
+        if (this.noting) this.endNote();
         this.sel = r.address;
-        // A click on the page gives it the keyboard, so the arrows and its keys work.
-        if (this.page) this.input.focus();
         cx.notify();
+        // A plain click opens it, as Enter does; the keyboard goes to the agent and stays there.
+        if (!marking) return this.go(r);
+        this.toggleMark(r.address);
+        // Marking on the page gives it the keyboard, so the arrows and its keys work.
+        if (this.page) this.input.focus();
       })
       .child(
         h_flex().gap(9).items_center().text_size(14.5)
@@ -765,10 +807,15 @@ export default class Feed extends View {
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
         .child(div().h(2).rounded(1).w(`${r.ctx}%`).bg(r.ctx >= 80 ? o.t.ansi3 : o.t.dim)))))
       .child(this.where(o, r))
-      .child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * this.reportLines()).overflow_hidden().text_color(o.muted)
-        .when(!report, (el) => el.italic()).child(report || "…"))
-      .when(this.page && Boolean(r.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${r.note}`)))
-      .when(this.page && !this.compact && Boolean(r.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(r.reason)));
+      // What the session needs, in one sentence; as tall as height() counts it.
+      .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
+        .h(19.5 * nextLines(parts.next, parts.wrap, perLine)).overflow_hidden().text_color(o.fg)
+        .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
+      .when(Boolean(parts.suggest), (el) => el.child(this.suggestion(o, r, parts.suggest)))
+      .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
+        .when(!report, (el) => el.italic()).child(report || "…")))
+      .when(Boolean(parts.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${parts.note}`)))
+      .when(Boolean(parts.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(parts.reason)));
   }
 
   render() {
@@ -813,7 +860,7 @@ export default class Feed extends View {
 
     // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
     // window starting inside a group keeps that group's heading on top.
-    const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
+    const size = (i) => (list[i].row ? this.height(list[i].row, list[i].row === sel) : HEAD);
     const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
     this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, this.room ?? LIST_MAX) : 0;
     // "other" only marks where the unfolded working ones end: there is nothing to fold.
@@ -851,6 +898,8 @@ export default class Feed extends View {
       q.noTier.length && `-t:${q.noTier.join(",")}`,
       q.topics.length && `tp:${q.topics.join(",")}`,
       q.noTopics.length && `-tp:${q.noTopics.join(",")}`,
+      q.decide.length && `decide:${q.decide.join(",")}`,
+      q.noDecide.length && `-decide:${q.noDecide.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
       q.text && `“${q.text}”`,
     ].filter(Boolean).join(" ");

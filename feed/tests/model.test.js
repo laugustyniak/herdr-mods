@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -775,4 +775,89 @@ test("chipLabel: ¬ for a negated chip, but not a second minus on -working", () 
   assert.equal(chipLabel("p:1", "P1", true), "¬ P1");
   assert.equal(chipLabel("-working", "−work", true), "working");
   assert.equal(chipLabel("-working", "−work", false), "−work");
+});
+
+const tile = { text: "Long report.", next: "Say whether to merge.", note: "n", reason: "why", ctx: 50 };
+const partsOf = (opts, r = tile) => {
+  const p = tileParts(r, opts);
+  return [p.next, p.text, p.lines, p.note, p.reason];
+};
+
+test("tileParts: compact shows only the next line, the chosen tile and comfortable the long form", () => {
+  assert.deepEqual(partsOf({ compact: true, page: true }), ["Say whether to merge.", null, 1, "n", ""]);
+  const long = ["Say whether to merge.", "Long report.", 3, "n", "why"];
+  assert.deepEqual(partsOf({ compact: true, on: true, page: true }), long);
+  assert.deepEqual(partsOf({ compact: false, page: true }), long);
+  // Note and reason are the page's; the popup says the reason in its footer.
+  assert.deepEqual(partsOf({ compact: false }), ["Say whether to merge.", "Long report.", 3, "", ""]);
+});
+
+test("tileParts: without a next line the report stands in", () => {
+  const r = { text: "Long report." };
+  assert.deepEqual(partsOf({ compact: true }, r), ["", "Long report.", 1, "", ""]);
+  assert.deepEqual(partsOf({ compact: false }, { text: "" }), ["", "", 3, "", ""]);
+  // Long form with a next line and nothing said: no empty "…" under it.
+  assert.deepEqual(partsOf({ compact: false }, { next: "x" }), ["x", null, 3, "", ""]);
+});
+
+test("rowHeight: the next line is one line, two on the chosen tile", () => {
+  const per = charsPerLine(486), next = "x".repeat(per + 5);
+  const h = (x) => rowHeight(x, per);
+  assert.equal(h({ next, text: null }), h({ text: "x" }));
+  assert.equal(h({ next, text: "x" }) - h({ text: "x" }), 5 + 19.5);
+  assert.equal(h({ next, wrap: 2, text: "x" }) - h({ text: "x" }), 5 + 2 * 19.5);
+});
+
+const labels = { next: " Say a or b. ", "decide.pick": "b", "decide.reason": "cheapest", "decide.persona": "founder", "decide.human": "0", "decide.conf": "high" };
+
+test("adviceOf: line breaks and runs of space in a label become one space", () => {
+  assert.equal(adviceOf({ next: " a\n b\t c ", "decide.reason": "x\ny" }).next, "a b c");
+  assert.equal(adviceOf({ "decide.reason": "x\ny" }).why, "x y");
+});
+
+test("adviceOf: labels as flat strings; only a, b or c is a pick", () => {
+  assert.deepEqual(adviceOf(labels), { next: "Say a or b.", pick: "b", persona: "founder", why: "cheapest", human: "0" });
+  assert.deepEqual(adviceOf(undefined), { next: "", pick: "", persona: "", why: "", human: "" });
+  for (const bad of ["none", "d", "ab"]) assert.equal(adviceOf({ "decide.pick": bad }).pick, "", bad);
+});
+
+test("suggestionOf: the pick and the persona's line, or 'you decide'; nothing without a pick", () => {
+  assert.deepEqual(suggestionOf(adviceOf(labels)), { pick: "b", line: "founder: cheapest" });
+  assert.deepEqual(suggestionOf(adviceOf({ ...labels, "decide.human": "1" })), { pick: "b", line: "you decide" });
+  assert.deepEqual(suggestionOf(adviceOf({ "decide.pick": "none", "decide.human": "1" })), { pick: "", line: "you decide" });
+  assert.deepEqual(suggestionOf(adviceOf({ "decide.pick": "a", "decide.reason": "why" })), { pick: "a", line: "why" });
+  assert.equal(suggestionOf(adviceOf({ "decide.pick": "none", "decide.reason": "no options" })), null);
+  assert.equal(suggestionOf({}), null);
+});
+
+test("decide: tokens: auto is a pick the persona may take, human one for you", () => {
+  const rows = [
+    { address: "auto", ...adviceOf(labels) },
+    { address: "human", ...adviceOf({ ...labels, "decide.human": "1" }) },
+    { address: "unsaid", ...adviceOf({ "decide.pick": "a" }) },
+    { address: "plain" },
+  ];
+  assert.deepEqual(rows.map(decideOf), ["auto", "human", "", ""]);
+  const ids = (f) => select(rows, f).map((r) => r.address);
+  assert.deepEqual(ids("decide:auto"), ["auto"]);
+  assert.deepEqual(ids("decide:human"), ["human"]);
+  assert.deepEqual(ids("decide:auto,human"), ["auto", "human"]);
+  assert.deepEqual(ids("-decide:human"), ["auto", "unsaid", "plain"]);
+  // Half typed: dropped, neither a filter nor free text.
+  for (const f of ["decide:", "decide:au"]) assert.deepEqual([parseQuery(f).text, ids(f).length], ["", 4], f);
+});
+
+test("the suggestion is a row of its own, counted in the height", () => {
+  const per = charsPerLine(486), parts = tileParts({ text: "x", pick: "a" }, { compact: true });
+  assert.deepEqual(parts.suggest, { pick: "a", line: "" });
+  assert.equal(rowHeight(parts, per, 1) - rowHeight({ ...parts, suggest: null }, per, 1), 5 + 20);
+});
+
+test("nextLines: the chosen tile takes the second line before the estimate is full", () => {
+  // Words wrap early and letters differ in width: a sentence just under a line's estimate may not fit.
+  assert.equal(nextLines("x".repeat(75), 2, 80), 2);
+  assert.equal(nextLines("x".repeat(68), 2, 80), 1);
+  assert.equal(nextLines("x".repeat(90), 2, 50), 2);
+  // The others are one line, cut with "…".
+  assert.equal(nextLines("x".repeat(90), 1, 80), 1);
 });
