@@ -22,7 +22,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -573,7 +573,8 @@ export default class Feed extends View {
   // Where a session is: host, repo, space/tab, then branch (and worktree) and folder. Each takes
   // its text colour from its value, so the same host or space always looks the same.
   where(o, r) {
-    const tint = (value) => pick(o.places, value);
+    // Salted by the field: a space and a repo of one name don't have to look alike.
+    const tint = (field, value) => pick(o.places, `${field}:${value}`);
     // About how many characters of 11.5px mono the second line holds.
     const room = Math.max(30, Math.floor((this.width - 80) / 7));
     const branch = midCut(branchLabel(r.branch, r.tree), Math.ceil(room * 0.6));
@@ -581,13 +582,13 @@ export default class Feed extends View {
     return v_flex().pl(17).gap(1).text_size(11.5)
       .child(
         h_flex().gap(8).items_center()
-          .child(div().flex_none().font_medium().text_color(tint(r.host)).child(r.host))
-          .child(div().min_w(0).truncate().font_medium().text_color(tint(r.repo)).child(r.repo))
-          .child(div().min_w(0).truncate().text_color(tint(r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
+          .child(div().flex_none().font_medium().text_color(tint("host", r.host)).child(r.host))
+          .child(div().min_w(0).truncate().font_medium().text_color(tint("repo", r.repo)).child(r.repo))
+          .child(div().min_w(0).truncate().text_color(tint("space", r.space)).child([r.space, r.tab].filter(Boolean).join(" / "))),
       )
       .child(
         h_flex().gap(8).items_center()
-          .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(tint(r.repo)).child(branch)))
+          .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(tint("repo", r.repo)).child(branch)))
           .child(div().min_w(0).truncate().text_color(o.dim).child(dir)),
       );
   }
@@ -639,8 +640,8 @@ export default class Feed extends View {
     const t = theme();
     const o = { t, need: t.blocked ?? t.ansi1, work: t.working ?? t.ansi3, done: t.done ?? t.ansi6, idle: t.idle ?? t.dim,
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border,
-      // Not the status or priority colours.
-      places: [t.ansi2, t.ansi5, t.ansi10, t.ansi12, t.ansi13].filter(Boolean) };
+      // Five hues apart from each other, for where a session runs.
+      places: [t.ansi2, t.ansi5, t.ansi6, mix(t.ansi1, t.ansi3), mix(t.ansi4, t.ansi5)] };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
     const here = focused()?.space;

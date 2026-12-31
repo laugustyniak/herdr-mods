@@ -78,11 +78,19 @@ export function midCut(text, max) {
 // A home folder of any machine as ~.
 export const tilde = (path) => path.replace(/^(\/(home|Users)\/[^/]+|\/root)(?=\/|$)/, "~");
 
-// The same value picks the same entry, on every run.
+// The same value picks the same entry, on every run (FNV-1a, then stirred: the palette is small).
 export function pick(palette, value) {
-  let h = 0;
-  for (const c of String(value)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return palette[h % palette.length];
+  let h = 0x811c9dc5;
+  for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return palette[((h ^ (h >>> 16)) >>> 0) % palette.length];
+}
+
+// Halfway between two "#rrggbb" colours: hues a theme has no slot for (orange, violet).
+export function mix(a, b) {
+  const rgb = (c) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "")?.slice(1).map((x) => parseInt(x, 16));
+  const [x, y] = [rgb(a), rgb(b)];
+  return x && y ? `#${x.map((v, i) => Math.round((v + y[i]) / 2).toString(16).padStart(2, "0")).join("")}` : a;
 }
 
 // The branch, and in a linked worktree its folder ("wt"), said once when the folder is the branch.

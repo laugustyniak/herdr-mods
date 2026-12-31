@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, branchLabel } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -301,11 +301,19 @@ test("tilde shortens any machine's home", () => {
   assert.deepEqual(["/home/u/a", "/Users/u", "/root/x", "/srv/home/u", "/rooted", ""].map(tilde), ["~/a", "~", "~/x", "/srv/home/u", "/rooted", ""]);
 });
 
-test("pick: the same value always gets the same colour, values spread over the palette", () => {
+test("pick: stable per value, hosts and repos land apart, a field's name sets it apart too", () => {
   const palette = ["a", "b", "c", "d", "e"];
-  assert.equal(pick(palette, "asus-ascent"), pick(palette, "asus-ascent"));
-  assert.ok(new Set(["local", "asus-ascent", "macbook-pro", "herdr", "ai-tax", "tax", "work", "juddges"].map((v) => pick(palette, v))).size >= 3);
-  assert.ok(palette.includes(pick(palette, "")));
+  const of = (field, v) => pick(palette, `${field}:${v}`);
+  assert.equal(of("host", "asus-ascent"), of("host", "asus-ascent"));
+  assert.equal(new Set(["local", "lukasz-workstation", "asus-ascent"].map((v) => of("host", v))).size, 3);
+  const repos = ["ai-tax", "data_stack", "remonty-kalisz", "herdr-mods", "herdr", "my-phd", "second-brain", "thealy"];
+  assert.ok(new Set(repos.map((v) => of("repo", v))).size >= 4);
+  assert.ok(repos.some((v) => of("repo", v) !== of("space", v)));
+});
+
+test("mix blends two theme colours, else keeps the first", () => {
+  assert.equal(mix("#ff0000", "#00ff00"), "#808000");
+  assert.equal(mix("#ff0000ff", undefined), "#ff0000ff");
 });
 
 test("branchLabel names the worktree folder, once when it is the branch", () => {

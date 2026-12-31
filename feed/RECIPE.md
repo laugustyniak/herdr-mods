@@ -19,8 +19,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   of the address), repo, space / tab; then branch (mono; in a linked worktree
   `wt <folder>`, once when the folder is the branch) and the directory (`~` for
   any home, cut in the middle). Host is coloured by its name, repo and branch by
-  the repo, space / tab by the space: a hash picks a text colour from a small
-  palette (no status or priority colours, no fills), the directory is dim. Below that: the last 3 sentences the agent wrote, muted.
+  the repo, space / tab by the space: a hash of the field and value picks a text
+  colour from five theme hues (ansi2, ansi5, ansi6, orange mixed from ansi1 and
+  ansi3, violet from ansi4 and ansi5; no fills), the directory is dim. Below that: the last 3 sentences the agent wrote, muted.
 - Grouping puts a small heading with a count and a rule above each group.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
