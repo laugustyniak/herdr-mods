@@ -300,7 +300,28 @@ export function groups(rows, by = "repo") {
   return [...m].map(([repo, rs]) => ({ repo, rows: rs }));
 }
 
-export const groupOf = (r, by) => GROUP[by](r);
+// The list as drawn: each named group's heading, then its rows.
+export function listItems(groups) {
+  return groups.flatMap((group) => [
+    ...(group.repo ? [{ group }] : []),
+    ...group.rows.map((row) => ({ row, group })),
+  ]);
+}
+
+// The first item to draw: `first`, moved so that item `at` ends within `limit` (size(i): item i's
+// height). A window starting inside a group has its heading stuck above, of the height of item 0.
+export function scrollTo(items, first, at, size, limit) {
+  let top = at;
+  while (top > 0 && !items[top - 1].row) top--;
+  let from = Math.max(0, Math.min(first, top));
+  const height = (f) => {
+    let h = items[f]?.row && items[f].group.repo ? size(0) : 0;
+    for (let i = f; i <= at; i++) h += size(i);
+    return h;
+  };
+  while (from < at && height(from) > limit) from++;
+  return from;
+}
 
 // Damerau-Levenshtein distance (neighbours swapped count as one typo).
 function typos(a, b) {

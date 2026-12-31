@@ -25,7 +25,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, listItems, scrollTo, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, REPORT_LINES } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -34,6 +34,8 @@ const LOAD_MS = 12000;
 const LIST_MAX = 640;
 const LIST_FILL = 2000;
 const GAP = 7;
+// A group heading with the gap after it.
+const HEAD = 26;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -714,32 +716,22 @@ export default class Feed extends View {
     const sel = this.shown[this.at];
     this.sel = sel?.address ?? null;
 
-    // The window of rows that keeps the chosen one in sight (the list doesn't scroll itself).
-    const key = (r) => groupOf(r, this.group);
-    const grouped = this.group !== "none";
-    const head = (i) => grouped && (i === 0 || key(this.shown[i]) !== key(this.shown[i - 1]));
-    const est = (i) => this.height(this.shown[i]) + (head(i) ? 34 : 0);
-    this.first = Math.max(0, Math.min(this.first ?? 0, this.at));
-    while (this.first < this.at) {
-      let h = 34;
-      for (let i = this.first; i <= this.at; i++) h += est(i);
-      if (h <= LIST_MAX) break;
-      this.first++;
-    }
+    // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
+    // window starting inside a group keeps that group's heading on top.
+    const list = listItems(gs);
+    const size = (i) => (list[i].row ? this.height(list[i].row) : HEAD);
+    const chosen = Math.max(0, list.findIndex((x) => x.row === sel));
+    this.first = list.length ? scrollTo(list, this.first ?? 0, chosen, size, LIST_MAX) : 0;
+    const heading = (group) =>
+      h_flex().flex_none().px(13).pt(2).pb(1).gap(8).items_center().text_size(11)
+        .child(div().font_semibold().text_color(o.muted).child(group.repo.toUpperCase()))
+        .child(div().text_color(o.dim).child(String(group.rows.length)))
+        .child(div().flex_1().h(1).bg(o.line));
     const items = [];
-    for (let i = this.first, used = 0; i < this.shown.length && used < LIST_FILL; i++) {
-      const r = this.shown[i];
-      used += est(i);
-      if (grouped && (i === this.first || head(i))) {
-        const g = gs.find((g) => g.repo === key(r));
-        items.push(
-          h_flex().flex_none().px(13).pt(i === this.first ? 2 : 10).pb(1).gap(8).items_center().text_size(11)
-            .child(div().font_semibold().text_color(o.muted).child(g.repo.toUpperCase()))
-            .child(div().text_color(o.dim).child(String(g.rows.length)))
-            .child(div().flex_1().h(1).bg(o.line)),
-        );
-      }
-      items.push(this.row(o, r, sel, now));
+    if (list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
+    for (let i = this.first, used = 0; i < list.length && used < LIST_FILL; i++) {
+      used += size(i);
+      items.push(list[i].row ? this.row(o, list[i].row, sel, now) : heading(list[i].group));
     }
 
     const need = (this.page ? this.shown : all).filter((r) => r.status === "blocked").length;

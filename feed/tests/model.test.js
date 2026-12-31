@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -556,4 +556,22 @@ test("rowHeight counts the report up to 3 lines, the note and the reason", () =>
 test("rowHeight in compact density: one report line", () => {
   const per = charsPerLine(486), long = { text: "x".repeat(per * 10) };
   assert.equal(rowHeight(long, per) - rowHeight(long, per, 1), 2 * 19.5);
+});
+
+const rowsOf = (items) => items.map((i) => (i.row ? i.row.address : `#${i.group.repo}${i.folded ? "+" : ""}`));
+const two2 = [{ repo: "a", rows: [{ address: "1" }, { address: "2" }] }, { repo: "b", rows: [{ address: "3" }] }];
+
+test("listItems: a heading per group, then its rows", () => {
+  assert.deepEqual(rowsOf(listItems(two2)), ["#a", "1", "2", "#b", "3"]);
+  assert.deepEqual(rowsOf(listItems([{ repo: "", rows: two2[0].rows }])), ["1", "2"]);
+});
+
+test("scrollTo keeps the chosen item in sight, with room for the stuck heading", () => {
+  const items = listItems(two2), size = () => 10;
+  assert.equal(scrollTo(items, 0, 2, size, 30), 0);
+  // From a row on, its heading is stuck on top and takes room too.
+  assert.equal(scrollTo(items, 0, 4, size, 30), 3);
+  assert.equal(scrollTo(items, 0, 2, size, 20), 2);
+  // Scrolling up shows the heading above the first row of a group.
+  assert.equal(scrollTo(items, 4, 1, size, 30), 0);
 });

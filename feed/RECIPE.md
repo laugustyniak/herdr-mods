@@ -40,7 +40,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   then muted (`freshColor`).
 - Density: `alt-c` switches comfortable (report of 3 lines, reason) and compact
   (1 line, no reason); kept in `localStorage`.
-- Grouping puts a small heading with a count and a rule above each group.
+- Grouping puts a small heading with a count and a rule above each group; the
+  heading of the first row drawn stays on top while the list moves.
 - A one-line footer: key hints (plus the model's priority reason, if any).
 
 ## How it behaves
