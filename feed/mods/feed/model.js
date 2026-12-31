@@ -274,6 +274,26 @@ export function closeWarning(rows) {
   return said && `${said}: closing ends that work.`;
 }
 
+// A close left unanswered is dropped: the page block lives forever.
+export const ASK_MS = 15000;
+
+// The close question, one event at a time: "ask" (rows: what a key would act on), "confirm" (rows:
+// all there are now), "cancel", "expire". asking is null or { addrs, warned, at }; close: what to end.
+export function closeStep(asking, event, rows, now) {
+  const open = asking && now - asking.at <= ASK_MS ? asking : null;
+  const question = (list) => ({ addrs: list.map((r) => r.address), warned: new Set(list.filter(busy).map((r) => r.address)), at: now });
+  const no = { asking: null, close: [] };
+  if (event === "cancel") return no;
+  if (event === "expire") return { asking: open, close: [] };
+  // Asked already: the key again is a repeat, not an answer.
+  if (event === "ask") return { asking: open ?? (rows.length ? question(rows) : null), close: [] };
+  const there = open ? rows.filter((r) => open.addrs.includes(r.address)) : [];
+  if (!there.length) return no;
+  // One started working or asking since the list was shown: show it and ask again.
+  if (there.some((r) => busy(r) && !open.warned.has(r.address))) return { asking: { ...question(there), addrs: open.addrs }, close: [] };
+  return { asking: null, close: there };
+}
+
 // Where the chosen agent (by address) is in the list; gone: the row nearest to where it was.
 export function indexOf(rows, address, was = 0) {
   const i = rows.findIndex((r) => r.address === address);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, closeStep, ASK_MS } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -322,4 +322,40 @@ test("branchLabel names the worktree folder, once when it is the branch", () => 
   assert.equal(branchLabel("feat/1-x", "review"), "wt review · feat/1-x");
   assert.equal(branchLabel(null, "review"), "wt review");
   assert.equal(branchLabel(null, null), "");
+});
+
+const two = () => [{ address: "a", status: "idle" }, { address: "b", status: "idle" }];
+const asked = (rows = two(), at = 1000) => closeStep(null, "ask", rows, at).asking;
+
+test("closeStep: ask, then confirm closes what was asked about and is still there", () => {
+  const q = asked();
+  assert.deepEqual(q.addrs, ["a", "b"]);
+  const out = closeStep(q, "confirm", [...two().slice(1), { address: "new", status: "idle" }], 2000);
+  assert.deepEqual([out.asking, out.close.map((r) => r.address)], [null, ["b"]]);
+});
+
+test("closeStep: nothing to ask about or nothing left closes nothing", () => {
+  assert.deepEqual(closeStep(null, "ask", [], 0), { asking: null, close: [] });
+  assert.deepEqual(closeStep(asked(), "confirm", [], 2000), { asking: null, close: [] });
+  assert.deepEqual(closeStep(null, "confirm", two(), 2000), { asking: null, close: [] });
+});
+
+test("closeStep: cancel, expiry, and alt-x again is no answer", () => {
+  const q = asked();
+  assert.equal(closeStep(q, "cancel", [], 2000).asking, null);
+  assert.deepEqual(closeStep(q, "ask", two().slice(0, 1), 2000), { asking: q, close: [] });
+  assert.equal(closeStep(q, "expire", [], 1000 + ASK_MS).asking, q);
+  assert.equal(closeStep(q, "expire", [], 1001 + ASK_MS).asking, null);
+  assert.deepEqual(closeStep(q, "confirm", two(), 1001 + ASK_MS), { asking: null, close: [] });
+  // An expired question is asked anew.
+  assert.equal(closeStep(q, "ask", two(), 1001 + ASK_MS).asking.at, 1001 + ASK_MS);
+});
+
+test("closeStep: one that became busy since the list was shown is asked about again", () => {
+  const now = [{ address: "a", status: "working" }, { address: "b", status: "idle" }];
+  const again = closeStep(asked(), "confirm", now, 9000);
+  assert.deepEqual([again.close, [...again.asking.warned], again.asking.at], [[], ["a"], 9000]);
+  assert.equal(closeStep(again.asking, "confirm", now, 9500).close.length, 2);
+  // Busy already when asked: warned then, so one answer is enough.
+  assert.equal(closeStep(asked(now), "confirm", now, 2000).close.length, 2);
 });

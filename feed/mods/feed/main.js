@@ -23,14 +23,12 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, targetsOf, busy, closeWarning, closeStep, midCut, tilde, pick, mix, branchLabel, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
 const LOAD_MS = 12000;
 const LIST_MAX = 640;
-// A close left unanswered is dropped: the page block lives forever.
-const ASK_MS = 15000;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
@@ -169,12 +167,12 @@ export default class Feed extends View {
 
   cancelAsk() {
     if (!this.asking) return;
-    this.asking = null;
+    this.ask("cancel");
     this.cx.notify();
   }
 
   setFilter(text) {
-    this.asking = null;
+    this.ask("cancel");
     this.filter = text;
     this.sel = null;
     this.at = 0;
@@ -223,12 +221,8 @@ export default class Feed extends View {
   }
 
   command(c) {
-    // While a close waits for its answer: alt-x again (key repeat) does nothing, any other key cancels.
-    if (this.asking) {
-      if (c === "close") return;
-      this.asking = null;
-      return this.cx.notify();
-    }
+    // While a close waits for its answer any other command only cancels it.
+    if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
     const targets = targetsOf(this.rows(), this.marks, sel);
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
@@ -237,7 +231,7 @@ export default class Feed extends View {
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
-    else if (c === "close" && !this.noting && targets.length) this.askClose(targets);
+    else if (c === "close" && !this.noting) this.ask("ask", targets);
     else if (c === "mark" && sel) this.toggleMark(sel.address);
     else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
     else if (c === "unmark") this.marks.clear();
@@ -257,10 +251,13 @@ export default class Feed extends View {
     this.cx.notify();
   }
 
-  // Closing is only ever asked for here: the list of what goes, then Enter or the button. The
-  // keyboard stays where it is: taken from a terminal, the next Enter typed there would confirm.
-  askClose(rows) {
-    this.asking = { addrs: rows.map((r) => r.address), warned: new Set(rows.filter(busy).map((r) => r.address)), at: Date.now() };
+  // Closing is only ever asked for here (closeStep in model.js): the list of what goes, then Enter
+  // in the filter box or the button. The keyboard stays where it is: taken from a terminal, the next
+  // Enter typed there would confirm.
+  ask(event, rows = []) {
+    const step = closeStep(this.asking, event, rows, Date.now());
+    this.asking = step.asking;
+    return step.close;
   }
 
   asked() {
@@ -269,15 +266,8 @@ export default class Feed extends View {
 
   confirmClose() {
     if (!this.asking) return;
-    if (Date.now() - this.asking.at > ASK_MS) return this.cancelAsk();
-    const rows = this.asked();
-    // One that started working or asking since the list was shown: show it and ask again.
-    const fresh = rows.filter(busy).some((r) => !this.asking.warned.has(r.address));
-    if (fresh) this.asking.warned = new Set(rows.filter(busy).map((r) => r.address));
-    else {
-      this.asking = null;
-      this.closeSessions(rows);
-    }
+    const rows = this.ask("confirm", this.rows());
+    if (rows.length) this.closeSessions(rows);
     this.cx.notify();
   }
 
@@ -308,7 +298,7 @@ export default class Feed extends View {
       .child(
         h_flex().flex_none().gap(8).text_size(12)
           .child(button("fd-close-yes", "⏎ Close", o.need, () => this.confirmClose()))
-          .child(button("fd-close-no", "Cancel", o.fg, (_e, cx) => ((this.asking = null), this.input.focus(), cx.notify()))),
+          .child(button("fd-close-no", "Cancel", o.fg, (_e, cx) => (this.cancelAsk(), this.input.focus()))),
       )
       .child(v_flex().min_h(0).max_h(LIST_MAX - 120).overflow_y_scrollbar().gap(4).children(rows.map((r) =>
         h_flex().flex_none().gap(8).text_size(12.5)
@@ -472,7 +462,10 @@ export default class Feed extends View {
   // Refreshes every agent, a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
-    if (this.asking && Date.now() - this.asking.at > ASK_MS) this.cancelAsk();
+    if (this.asking) {
+      this.ask("expire");
+      if (!this.asking) cx.notify();
+    }
     if (this.busy || this.closed) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -739,9 +732,9 @@ export default class Feed extends View {
       })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (k === "escape" && this.asking) this.asking = null;
+        if (k === "escape" && this.asking) this.ask("cancel");
         else if (k === "escape") return this.page ? this.back() : this.dismiss("esc key");
-        else if (this.asking && (k === "down" || k === "up")) this.asking = null;
+        else if (this.asking && (k === "down" || k === "up")) this.ask("cancel");
         else if (k === "down") this.step(1);
         else if (k === "up") this.step(-1);
         else return;
