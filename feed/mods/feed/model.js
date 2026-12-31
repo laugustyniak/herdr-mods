@@ -72,9 +72,21 @@ export function ago(ms, now) {
 
 export const STATUS = { blocked: "needs you", working: "working", done: "done", idle: "idle" };
 
-// by "prio": P1 first, unrated last; by "recent": newest reply first. Ties: newest first.
+// Status order of the "status" sort and grouping: what waits for you first.
+const RANK = { blocked: 0, done: 1, idle: 2, working: 3 };
+const byPrio = (a, b) => (a.prio ?? 9) - (b.prio ?? 9);
+const need = (r) => (r.status === "blocked" ? 0 : 1);
+// Each sort's first word; ties go newest reply first.
+const SORTS = {
+  triage: (a, b) => need(a) - need(b) || byPrio(a, b),
+  prio: byPrio,
+  recent: () => 0,
+  oldest: (a, b) => (a.since || Infinity) - (b.since || Infinity) || 0,
+  status: (a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9) || byPrio(a, b),
+};
+
 export function order(rows, by) {
-  return [...rows].sort((a, b) => (by === "prio" ? (a.prio ?? 9) - (b.prio ?? 9) : 0) || (b.since ?? 0) - (a.since ?? 0));
+  return [...rows].sort((a, b) => SORTS[by](a, b) || (b.since ?? 0) - (a.since ?? 0));
 }
 
 // The local day as YYYY-MM-DD, plus an offset in days: the format of the triage.* labels, which compare as strings.
@@ -84,12 +96,14 @@ export function dayISO(ms, plus = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// The page's order: needs you, then P1..P4 (unrated last), then newest reply; done today and snoozed past today are hidden.
+// What the page shows: not done today, not snoozed past today.
+export function live(rows, today) {
+  return rows.filter((r) => r.done !== today && !(r.snooze && r.snooze > today));
+}
+
+// The page's order: needs you, then P1..P4 (unrated last), then newest reply.
 export function triage(rows, today) {
-  const rank = (r) => (r.status === "blocked" ? 0 : 1);
-  return rows
-    .filter((r) => r.done !== today && !(r.snooze && r.snooze > today))
-    .sort((a, b) => rank(a) - rank(b) || (a.prio ?? 9) - (b.prio ?? 9) || (b.since ?? 0) - (a.since ?? 0));
+  return order(live(rows, today), "triage");
 }
 
 // The focus prompt's words a row can mention: 4+ letters, lowercase, without filler.
@@ -104,15 +118,24 @@ export function focusHit(r, words) {
   return words.some((w) => hay.includes(w));
 }
 
-// Rows already in order -> [{ repo, rows }], groups ordered by their best (first) row.
-export function groups(rows) {
-  const m = new Map();
-  for (const r of rows) {
-    if (!m.has(r.repo)) m.set(r.repo, []);
-    m.get(r.repo).push(r);
-  }
+const GROUP = {
+  repo: (r) => r.repo,
+  space: (r) => r.space,
+  priority: (r) => (r.prio == null ? "unrated" : `P${r.prio}`),
+  status: (r) => STATUS[r.status] ?? r.status,
+  none: () => "",
+};
+
+// Rows already in order -> [{ repo, rows }], `repo` being the group's heading whatever it groups by.
+// Repos and spaces are ordered by their best (first) row, priorities and statuses by their own rank.
+export function groups(rows, by = "repo") {
+  const ranked = by === "priority" ? order(rows, "prio") : by === "status" ? order(rows, "status") : rows;
+  const m = new Map(ranked.map((r) => [GROUP[by](r), []]));
+  for (const r of rows) m.get(GROUP[by](r)).push(r);
   return [...m].map(([repo, rs]) => ({ repo, rows: rs }));
 }
+
+export const groupOf = (r, by) => GROUP[by](r);
 
 export function matches(r, filter) {
   const f = (filter ?? "").trim().toLowerCase();
@@ -123,4 +146,67 @@ export function matches(r, filter) {
 export function indexOf(rows, address, was = 0) {
   const i = rows.findIndex((r) => r.address === address);
   return i >= 0 ? i : Math.max(0, Math.min(was, rows.length - 1));
+}
+
+const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
+const STATUSES = Object.keys(RANK);
+
+// The filter box's text -> the tokens (s: p: st: -status age:) and the free text left over.
+// A token half typed or wrong is dropped, so the list doesn't empty while it is being written.
+export function parseQuery(filter) {
+  const q = { text: "", spaces: [], prio: [], status: [], not: [], age: 0 };
+  const rest = [];
+  for (const word of String(filter ?? "").split(/\s+/).filter(Boolean)) {
+    const w = word.toLowerCase();
+    const [, key, value] = /^(s|p|st|age):(.*)$/.exec(w) ?? [];
+    const values = value?.split(",").filter(Boolean);
+    if (key === "s") q.spaces.push(...values);
+    else if (key === "p") q.prio.push(...values.filter((v) => /^[1-4-]$/.test(v)));
+    else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
+    else if (key === "age") {
+      const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
+      if (n) q.age = n * UNIT[unit];
+    } else if (w[0] === "-" && STATUSES.some((s) => s.startsWith(w.slice(1)))) {
+      if (STATUSES.includes(w.slice(1))) q.not.push(w.slice(1));
+    }
+    else rest.push(word);
+  }
+  q.text = rest.join(" ");
+  return q;
+}
+
+// The rows the filter box lets through. here: the current space's id (s:.), unknown = no limit.
+// A row with no known reply time is never "older than".
+export function select(rows, filter, { here = null, now = 0 } = {}) {
+  const q = parseQuery(filter);
+  const inSpace = (r, s) => (s === "." ? !here || r.spaceId === here : String(r.space ?? "").toLowerCase().startsWith(s));
+  return rows.filter((r) =>
+    (!q.spaces.length || q.spaces.some((s) => inSpace(r, s))) &&
+    (!q.prio.length || q.prio.includes(String(r.prio ?? "-"))) &&
+    (!q.status.length || q.status.includes(r.status)) &&
+    !q.not.includes(r.status) &&
+    (!q.age || (r.since > 0 && now - r.since > q.age)) &&
+    matches(r, q.text));
+}
+
+// Whether a chip's token is in the filter text.
+export function hasToken(filter, token) {
+  if (token.startsWith("p:")) return parseQuery(filter).prio.includes(token.slice(2));
+  return String(filter ?? "").toLowerCase().split(/\s+/).includes(token);
+}
+
+// The filter text with a chip's token switched. The priorities share one p:, there is one age:, and the
+// "here" chip replaces other spaces (only the current one).
+export function toggleToken(filter, token) {
+  const on = hasToken(filter, token);
+  const kind = ["p:", "age:", "s:"].find((k) => token.startsWith(k));
+  const words = String(filter ?? "").split(/\s+/).filter(Boolean)
+    .filter((w) => (kind ? !w.toLowerCase().startsWith(kind) : w.toLowerCase() !== token));
+  if (kind === "p:") {
+    const v = token.slice(2);
+    const set = parseQuery(filter).prio.filter((p) => p !== v);
+    if (!on) set.push(v);
+    if (set.length) words.push(`p:${[...new Set(set)].sort().join(",")}`);
+  } else if (!on) words.push(token);
+  return words.join(" ");
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -119,4 +119,82 @@ test("focusHit matches a focus word in name, repo, branch, space or report", () 
   assert.equal(focusHit(r, ["juddges"]), false);
   assert.equal(focusHit({ name: "x", repo: "y", branch: null, space: null, text: "" }, ["null"]), false);
   assert.equal(focusHit(r, []), false);
+});
+
+test("parseQuery takes the tokens out and leaves the free text", () => {
+  const q = parseQuery("fix s:herdr p:1,2 p:- st:blocked,idle -working age:>2d parser");
+  assert.equal(q.text, "fix parser");
+  assert.deepEqual(q.spaces, ["herdr"]);
+  assert.deepEqual(q.prio, ["1", "2", "-"]);
+  assert.deepEqual(q.status, ["blocked", "idle"]);
+  assert.deepEqual(q.not, ["working"]);
+  assert.equal(q.age, 2 * 86400_000);
+});
+
+test("parseQuery ignores half-typed tokens and keeps unknown -words as text", () => {
+  for (const f of ["s:", "p:", "st:", "age:", "age:>", "age:>1", "p:9"]) {
+    const q = parseQuery(f);
+    assert.deepEqual([q.text, q.spaces, q.prio, q.status, q.age], ["", [], [], [], 0], f);
+  }
+  assert.deepEqual(parseQuery("st:blo").status, ["blocked"]);
+  assert.equal(parseQuery("re-rank -foo").text, "re-rank -foo");
+  // A negation half typed (a status's start) is dropped, not taken as text.
+  assert.deepEqual([parseQuery("-wor").text, parseQuery("-wor").not], ["", []]);
+  assert.equal(parseQuery("age:>30m").age, 1800_000);
+});
+
+const NOW = 10 * 86400_000;
+const some = [
+  { address: "a", spaceId: "s1", space: "herdr", status: "working", prio: 1, since: NOW - 1000 },
+  { address: "b", spaceId: "s2", space: "Herdr Mods", status: "blocked", prio: null, since: NOW - 3 * 86400_000 },
+  { address: "c", spaceId: "s2", space: "tax", status: "idle", prio: 2, since: 0, text: "parser" },
+];
+const picked = (f, here) => select(some, f, { here, now: NOW }).map((r) => r.address).join("");
+
+test("select filters by space prefix, current space, priority, status, age and text", () => {
+  assert.equal(picked(""), "abc");
+  assert.equal(picked("s:herdr"), "ab");
+  assert.equal(picked("s:.", "s2"), "bc");
+  assert.equal(picked("s:.", null), "abc");
+  assert.equal(picked("p:1,2"), "ac");
+  assert.equal(picked("p:-"), "b");
+  assert.equal(picked("st:blocked,idle"), "bc");
+  assert.equal(picked("-working"), "bc");
+  assert.equal(picked("age:>1d"), "b");
+  assert.equal(picked("-working parser"), "c");
+});
+
+test("toggleToken adds and removes a chip's token, priorities share one p:", () => {
+  assert.equal(toggleToken("parser", "-working"), "parser -working");
+  assert.equal(toggleToken("-working parser", "-working"), "parser");
+  assert.equal(toggleToken("p:1 x", "p:2"), "x p:1,2");
+  assert.equal(toggleToken("p:1,2", "p:1"), "p:2");
+  assert.equal(toggleToken("p:2", "p:2"), "");
+  assert.equal(toggleToken("age:>3d", "age:>1d"), "age:>1d");
+  assert.equal(toggleToken("s:.", "s:."), "");
+  assert.equal(toggleToken("s:tax x", "s:."), "x s:.");
+  assert.ok(hasToken("p:1,2 x", "p:2") && hasToken("-working", "-working") && hasToken("s:.", "s:."));
+  assert.ok(!hasToken("p:1", "p:2") && !hasToken("age:>3d", "age:>1d"));
+});
+
+test("live hides done today and snoozed past today without reordering", () => {
+  const r = [{ address: "x" }, { address: "y", done: "2026-12-11" }, { address: "z", snooze: "2026-12-12" }, { address: "w" }];
+  assert.deepEqual(live(r, "2026-12-11").map((x) => x.address), ["x", "w"]);
+});
+
+test("order: oldest reply puts unknown last, status is needs you, done, idle, working", () => {
+  assert.deepEqual(order(some, "oldest").map((r) => r.address), ["b", "a", "c"]);
+  const r = ["working", "idle", "done", "blocked"].map((status) => ({ status }));
+  assert.deepEqual(order(r, "status").map((x) => x.status), ["blocked", "done", "idle", "working"]);
+  assert.deepEqual(order(some, "triage").map((r) => r.address), ["b", "a", "c"]);
+});
+
+test("groups by space, priority, status, none", () => {
+  const sorted = order(some, "recent");
+  const keys = (by) => groups(sorted, by).map((g) => g.repo);
+  assert.deepEqual(keys("space"), ["herdr", "Herdr Mods", "tax"]);
+  assert.deepEqual(keys("priority"), ["P1", "P2", "unrated"]);
+  assert.deepEqual(keys("status"), ["needs you", "idle", "working"]);
+  assert.deepEqual(groups(sorted, "none").map((g) => g.rows.length), [3]);
+  assert.deepEqual(groups([], "none"), []);
 });

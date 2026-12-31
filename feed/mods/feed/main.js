@@ -1,12 +1,13 @@
 // A quiet list of every agent, to pick which one to work on next: what it last
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
-// tab groups by repo, ctrl-s sorts by priority or recency, alt-1..4 rate it.
+// tab cycles the grouping (alt-g on the page), ctrl-s the sort, alt-1..4 rate it. Chips under the
+// filter box add or remove its tokens (s: p: st: -status age:); alt-s the current space, alt-w no working.
 //
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
-// rows are ordered needs-you, P1..P4, newest reply, and hide triage.done=today / triage.snooze
-// past today. alt-d done, alt-p snooze to tomorrow, alt-n note, alt-r re-rank (prop rerank, a
+// rows are first ordered needs-you, P1..P4, newest reply ("triage"), and hide triage.done=today /
+// triage.snooze past today. alt-d done, alt-p snooze to tomorrow, alt-n note, alt-r re-rank (prop rerank, a
 // shell command, default herdr-prio). Prop focusFile adds a one-line focus field above the list:
 // Enter writes the file, then re-ranks; tab moves between it and the filter.
 //
@@ -15,9 +16,9 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, STATUS } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, groupOf, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, STATUS } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -26,6 +27,12 @@ const LIST_MAX = 640;
 const SENTENCES = 3;
 const MAX_CHARS = 320;
 const MONO = "JetBrains Mono";
+// What ctrl-s and tab / alt-g cycle through, and the chips: [token in the filter box, label].
+const PAGE_SORTS = ["triage", "prio", "recent", "oldest", "status"];
+const SORT_NAME = { triage: "triage", prio: "priority", recent: "newest", oldest: "oldest", status: "status" };
+const GROUPS = ["repo", "space", "priority", "status", "none"];
+const CHIPS = [["s:.", "here"], ["p:1", "P1"], ["p:2", "P2"], ["p:3", "P3"], ["p:4", "P4"], ["p:-", "P-"], ["-working", "−work"], ["age:>1d", ">1d"]];
+const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 
 // What's known of each agent and folder outlives one opening, so a reopened popup shows the last data at once.
 const said = new Map();
@@ -69,8 +76,9 @@ export default class Feed extends View {
     this.at = 0;
     const p = props() ?? {};
     this.page = p.mode === "page";
-    this.by = "prio";
-    this.grouped = !this.page;
+    this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
+    this.by = this.sorts[0];
+    this.group = this.page ? "none" : "repo";
     this.width = 800;
     // By address: { text, key (of the transcript read), repo }; repos by machine and folder.
     this.said = said;
@@ -80,32 +88,32 @@ export default class Feed extends View {
     this.input.on("change", (_e, cx) => {
       // Writing a note reuses the filter box: what is typed is the note, the filter waits.
       if (this.noting) return;
-      this.filter = this.input.value();
-      this.sel = null;
-      this.at = 0;
-      this.first = 0;
+      this.setFilter(this.input.value());
       cx.notify();
     });
     this.input.on("submit", () => (this.noting ? this.saveNote() : this.go(this.chosen())));
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
-    // (A page that was switched away from has closed: it must not pull the keyboard off the terminal.)
+    // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
+    // only a click on it does.
     this.keep = this.input;
-    this.input.on("focus", () => ((this.closing = false), (this.keep = this.input)));
+    const own = (input) => () => ((this.closing = false), (this.keep = input), (current = this));
+    this.input.on("focus", own(this.input));
     const back = (_e, cx) => {
       cx.timer.after(40, () => {
-        if (!this.closing && !(this.page && this.closed)) this.keep.focus();
+        if (!this.closing) this.keep.focus();
       });
     };
-    this.input.on("blur", back);
-    this.input.focus();
-    cx.timer.after(600, () => this.keep.focus());
+    if (!this.page) {
+      this.input.on("blur", back);
+      this.input.focus();
+      cx.timer.after(600, () => this.keep.focus());
+    }
 
     // The focus prompt of the moment: a file, shown prefilled.
     this.focusFile = this.page ? p.focusFile || null : null;
     if (this.focusFile) {
       this.fin = InputState.new({ placeholder: "Focus of the moment…" });
-      this.fin.on("focus", () => (this.keep = this.fin));
-      this.fin.on("blur", back);
+      this.fin.on("focus", own(this.fin));
       this.fin.on("submit", () => this.saveFocus());
       exec("sh", ["-c", READ_FOCUS, "sh", this.focusFile]).then((r) => {
         if (r.code === 0 && !this.fin.value()) this.fin.set_value(r.stdout.replace(/\n+$/, ""));
@@ -135,16 +143,34 @@ export default class Feed extends View {
     }
   }
 
+  setFilter(text) {
+    this.filter = text;
+    this.sel = null;
+    this.at = 0;
+    this.first = 0;
+  }
+
+  // A chip or its key: its token goes into the filter box or out of it.
+  chip(token) {
+    if (this.noting) this.endNote();
+    const text = toggleToken(this.filter, token);
+    this.input.set_value(text);
+    this.setFilter(text);
+    this.cx.notify();
+  }
+
   command(c) {
     const sel = this.chosen();
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
-    else if (c === "group") this.grouped = !this.grouped;
+    else if (c === "group" || c === "cycle-group") this.group = next(GROUPS, this.group);
+    else if (c === "here") this.chip("s:.");
+    else if (c === "working") this.chip("-working");
     else if (c === "done" && this.page && sel) this.mark(sel, `triage.done=${dayISO(Date.now())}`);
     else if (c === "snooze" && this.page && sel) this.mark(sel, `triage.snooze=${dayISO(Date.now(), 1)}`);
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
-    else if (c === "sort" && !this.page) this.by = this.by === "prio" ? "recent" : "prio";
+    else if (c === "sort") this.by = next(this.sorts, this.by);
     else if (c.startsWith("prio-") && sel) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
       setPrio([sel.address], p).catch(() => {}).then(() => this.refresh(sel.address)).then(() => this.cx.notify());
@@ -166,8 +192,13 @@ export default class Feed extends View {
     this.cx.notify();
   }
 
+  // The note goes to the agent it was started on, even if that row left the list meanwhile.
+  noted() {
+    return this.rows().find((r) => r.address === this.noting);
+  }
+
   saveNote() {
-    const r = this.chosen();
+    const r = this.noted();
     const text = this.input.value().trim();
     this.endNote();
     if (r && text !== (r.note ?? "")) this.mark(r, `triage.note=${text}`);
@@ -189,12 +220,13 @@ export default class Feed extends View {
 
   // The text goes in as an argument, never into the script.
   async saveFocus() {
+    // Now, while the keyboard is still here: after the write it could be in a terminal.
+    this.input.focus();
     const r = await exec("sh", ["-c", WRITE_FOCUS, "sh", this.focusFile, this.fin.value().trim()]).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) return notify({ title: "Focus not saved", body: r.stderr.trim().slice(-300), level: "error" });
     // Until the re-rank is back, rows that mention a focus word rank first as P1?.
     this.guess = focusWords(this.fin.value());
     this.cx.notify();
-    this.input.focus();
     this.rerank();
   }
 
@@ -371,6 +403,7 @@ export default class Feed extends View {
         address: a.address,
         status: a.status,
         space: a.space_name,
+        spaceId: a.space,
         tab: a.tab_name,
         // The herdr-prio short name; for a tab nobody named ("3"), the session's own title.
         name: s.short || (/^\d*$/.test(a.tab_name ?? "") ? (s.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "") : a.tab_name) || a.tab_name,
@@ -410,6 +443,8 @@ export default class Feed extends View {
       .on_click((_e, cx) => {
         if (on) return this.go(r);
         this.sel = r.address;
+        // A click on the page gives it the keyboard, so the arrows and its keys work.
+        if (this.page) this.input.focus();
         cx.notify();
       })
       .child(
@@ -440,16 +475,18 @@ export default class Feed extends View {
       fg: t.foreground, muted: t.muted, dim: t.dim, raised: t.raised ?? t.hover, sunk: t.input ?? t.background, line: t.border };
     const now = Date.now();
     const all = this.rows().map((r) => (this.guess?.length && focusHit(r, this.guess) ? { ...r, prio: 1, guess: true } : r));
-    const found = all.filter((r) => matches(r, this.filter));
-    const sorted = this.page ? triage(found, dayISO(now)) : order(found, this.by);
-    const gs = this.grouped ? groups(sorted) : [{ repo: null, rows: sorted }];
+    const found = select(all, this.filter, { here: focused()?.space, now });
+    const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
+    const gs = groups(sorted, this.group);
     this.shown = gs.flatMap((g) => g.rows);
     this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
     this.sel = sel?.address ?? null;
 
     // The window of rows that keeps the chosen one in sight (the list doesn't scroll itself).
-    const head = (i) => this.grouped && (i === 0 || this.shown[i].repo !== this.shown[i - 1].repo);
+    const key = (r) => groupOf(r, this.group);
+    const grouped = this.group !== "none";
+    const head = (i) => grouped && (i === 0 || key(this.shown[i]) !== key(this.shown[i - 1]));
     const est = (i) => this.height(this.shown[i]) + (head(i) ? 34 : 0);
     this.first = Math.max(0, Math.min(this.first ?? 0, this.at));
     while (this.first < this.at) {
@@ -462,11 +499,11 @@ export default class Feed extends View {
     for (let i = this.first, used = 0; i < this.shown.length && used < LIST_MAX; i++) {
       const r = this.shown[i];
       used += est(i);
-      if (this.grouped && (i === this.first || head(i))) {
-        const g = gs.find((g) => g.repo === r.repo);
+      if (grouped && (i === this.first || head(i))) {
+        const g = gs.find((g) => g.repo === key(r));
         items.push(
           h_flex().flex_none().px(18).pt(i === this.first ? 2 : 14).pb(4).gap(8).items_center().text_size(11)
-            .child(div().font_semibold().text_color(o.muted).child(r.repo.toUpperCase()))
+            .child(div().font_semibold().text_color(o.muted).child(g.repo.toUpperCase()))
             .child(div().text_color(o.dim).child(String(g.rows.length)))
             .child(div().flex_1().h(1).bg(o.line)),
         );
@@ -475,14 +512,21 @@ export default class Feed extends View {
     }
 
     const need = (this.page ? this.shown : all).filter((r) => r.status === "blocked").length;
+    const q = parseQuery(this.filter);
+    const active = [
+      q.spaces.length && `s:${q.spaces.join(",")}`,
+      q.prio.length && `p:${q.prio.join(",")}`,
+      q.status.length && `st:${q.status.join(",")}`,
+      ...q.not.map((x) => `-${x}`),
+      q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
+      q.text && `“${q.text}”`,
+    ].filter(Boolean).join(" ");
     const summary = this.noting
-      ? `note for ${sel?.name ?? "?"} · ⏎ save · esc cancel`
-      : this.page
-        ? `${this.shown.length} of ${all.length} agents${need ? ` · ${need} need you` : ""}`
-        : `${all.length} agents${need ? ` · ${need} need you` : ""} · ${this.by === "prio" ? "by priority" : "by recency"} · ${this.grouped ? "grouped" : "flat"}`;
+      ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
+      : [`${this.shown.length} of ${all.length}`, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, grouped && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-s here   alt-w −working   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-s here   alt-w −working   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
@@ -508,13 +552,26 @@ export default class Feed extends View {
         cx.notify();
       })
       .child(
-        h_flex().h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
-          .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg))
-          .child(div().flex_none().text_size(12).text_color(o.dim).child(summary)),
+        h_flex().id("fd-filter").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+          .on_click(() => this.input.focus())
+          .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
+      .child(
+        h_flex().flex_none().flex_wrap().gap(4).mt(-8).children(CHIPS.map(([token, label]) => {
+          const on = hasToken(this.filter, token);
+          return div().id(`fd-chip-${label}`).flex_none().px(6).py(2).rounded(5).text_size(11).cursor_pointer()
+            .border(1).border_color(on ? t.accent : o.line).text_color(on ? o.fg : o.dim)
+            .when(on, (el) => el.bg(o.raised))
+            .hover((el) => el.bg(o.raised))
+            .on_click(() => (this.chip(token), this.input.focus()))
+            .child(label);
+        })),
+      )
+      .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
       .when(Boolean(this.fin), (el) =>
         el.child(
-          h_flex().h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+          h_flex().id("fd-focus").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
+            .on_click(() => this.fin.focus())
             .child(div().flex_none().text_size(12).text_color(o.dim).child("Focus"))
             .child(Input.new(this.fin).flex_1().h_full().text_size(13).text_color(o.fg)),
         ),
