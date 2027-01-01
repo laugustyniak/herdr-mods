@@ -131,7 +131,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   closes on a pick, a press outside it or any Feed key; an unrated card shows a quiet `P-`; a
   right-click on the pill hands it back to the model at once (as `alt-0`). On the page a `💤` button
   on line 1 opens the snooze box for that card (a snoozed card shows `💤 <time>` instead, which does
-  the same). `⚡` and `💤` are framed 15 px buttons, big enough to hit.
+  the same). A `×` at the end of line 1 asks to close that one session, as `alt-x` does for it (the
+  same confirmation). `⚡`, `💤` and `×` are framed 15 px buttons, big enough to hit.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
   and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `decide:auto` (a pick
