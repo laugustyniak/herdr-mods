@@ -398,6 +398,8 @@ export function adviceOf(labels) {
     persona: at("decide.persona"),
     why: at("decide.reason"),
     human: at("decide.human"),
+    // The persona's file the pick followed (herdr-decide), ~ for home.
+    src: at("decide.src"),
   };
 }
 

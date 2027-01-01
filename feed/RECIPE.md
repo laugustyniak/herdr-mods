@@ -64,6 +64,12 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   nothing changes. A click on a letter selects the card and lights the letter (a
   second click takes it back); it does not open the session and sends nothing.
   Next step, not built: send the chosen letter to the session.
+- Decide on demand: a `⚡` on line 1 of every card, and `alt-i` for the marked rows (else the selected
+  one), run `herdr-decide --force <addresses>` (`zsh -lc`, one run at a time; `…` on its cards while
+  it runs), then read those rows again. It only writes the labels above.
+- Where the suggestion's rules are: herdr-decide labels `decide.src` (the persona file, `~` for home).
+  The `<persona>: <reason>` text then opens that file in `$EDITOR` (`tab.new` with `argv`, `~/`
+  expanded in the shell) and its tooltip names it; for a remote session it only names it.
 - Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
   fades with age: text colour under an hour, halfway to muted under a day,
   then muted (`freshColor`).
@@ -275,6 +281,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

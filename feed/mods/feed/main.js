@@ -70,6 +70,8 @@ let current = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
+// A herdr-decide run started here: one at a time, and the rows it is deciding.
+const deciding = new Set();
 // Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
 const waking = new Set();
 // "address|snooze label" already announced as back.
@@ -101,6 +103,9 @@ done
 const EXPAND = String.raw`case "$1" in "~/"*) p="$HOME/\${1#"~/"}";; *) p="$1";; esac`.replace(/\\\$/g, "$");
 const READ_FOCUS = `${EXPAND}; cat "$p" 2>/dev/null`;
 const WRITE_FOCUS = `${EXPAND}; printf '%s\\n' "$2" > "$p"`;
+// $1 = a persona file (decide.src), opened in the editor.
+const OPEN_RULES = `${EXPAND}; exec \${EDITOR:-nvim} "$p"`;
+const DECIDE = '"$HOME/.local/bin/herdr-decide"';
 
 export default class Feed extends View {
   init(_props, cx) {
@@ -299,6 +304,7 @@ export default class Feed extends View {
     }
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
+    else if (c === "decide" && targets.length) this.decide(targets);
     else if (c === "sort") this.by = next(this.sorts, this.by);
     else if (c === "fold") {
       folds = foldKey(folds, this.sections ?? [], this.group, sel);
@@ -526,6 +532,30 @@ export default class Feed extends View {
       ? { title: "Re-rank done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
       : { title: "Re-rank failed", body: r.stderr.trim().slice(-300), level: "error" });
     if (current && !current.closed) current.poll(current.cx);
+  }
+
+  // herdr-decide on these rows now (--force: also the unchanged ones), then they are read again.
+  async decide(rows) {
+    if (deciding.size) return notify({ title: "Decide", body: "Already running", level: "warning", timeout: 3000 });
+    const addrs = rows.map((r) => r.address);
+    for (const a of addrs) deciding.add(a);
+    this.cx.notify();
+    notify({ title: "Decide", body: `Deciding ${addrs.length} session(s)...`, timeout: 3000 });
+    const r = await exec("zsh", ["-lc", `${DECIDE} --force "$@"`, "herdr-decide", ...addrs], { timeout: 300000 })
+      .catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+    deciding.clear();
+    await pooled(addrs, (a) => this.refresh(a));
+    notify(r.code === 0
+      ? { title: "Decide done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
+      : { title: "Decide failed", body: r.stderr.trim().slice(-300), level: "error" });
+    this.cx.notify();
+  }
+
+  // The persona file a suggestion followed, in $EDITOR in a new tab. Only here: a remote session's file
+  // is on its machine, so it is only named.
+  openRules(r) {
+    if (r.host !== "local") return notify({ title: "Decide rules", body: `${r.host}: ${r.src}`, timeout: 8000 });
+    run("tab.new", { name: "decide rules", argv: ["zsh", "-lc", OPEN_RULES, "rules", r.src] });
   }
 
   chosen() {
@@ -815,7 +845,7 @@ export default class Feed extends View {
       ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human", "src"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -852,6 +882,7 @@ export default class Feed extends View {
         persona: s.persona ?? "",
         why: s.why ?? "",
         human: s.human ?? "",
+        src: s.src ?? "",
       };
     });
   }
@@ -980,7 +1011,11 @@ export default class Feed extends View {
     };
     return h_flex().flex_none().pl(17).h(20).gap(4).items_center()
       .children(["a", "b", "c"].map(letter))
-      .child(div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
+      // The persona's file, when herdr-decide names it: a click opens it, the tooltip says where it is.
+      .child(r.src
+        ? this.own(div(), `fd-rules-${r.address}`, r, () => this.openRules(r)).min_w(0).truncate().pl(4).text_size(11.5)
+          .text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip(`rules: ${r.src}`).child(line)
+        : div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
@@ -1037,6 +1072,10 @@ export default class Feed extends View {
           .when(isSnoozed(r, now), (el) => el.child(this.own(div(), `fd-zz-${r.address}`, r, () => this.startSnooze([r]))
             .flex_none().text_size(12).text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip("snooze again").child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
+          // herdr-decide on this session now.
+          .child(this.own(div(), `fd-decide-${r.address}`, r, () => this.decide([r])).flex_none().text_size(12)
+            .text_color(deciding.has(r.address) ? o.accent : o.dim).hover((el) => el.text_color(o.fg))
+            .tooltip("decide now (alt-i)").child(deciding.has(r.address) ? "…" : "⚡"))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
           .child(this.own(div(), `fd-prio-${r.address}`, r, () => this.setPrios([r.address], nextPrio(r.prio)))
@@ -1159,8 +1198,8 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
