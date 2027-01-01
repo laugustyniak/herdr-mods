@@ -84,6 +84,13 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   chosen card is always comfortable. Kept in `localStorage`.
 - Grouping puts a small heading with a count and a rule above each group; the
   heading of the first row drawn stays on top while the list moves.
+- Each card shows `#N` before its name: its place in the list as drawn (`ranks`: groups in order,
+  folded rows counted).
+- Follow the window (page): once a second Feed looks at the focused agent session (the pane's shown
+  or own terminal, else the chosen agent; `focusedAgent`) and, when it changed, chooses its card, so
+  switching sessions in the main view moves Feed too (only on a change: the arrows stay free). That
+  card is marked so it can't be missed: a 3 px accent border (`cardBorder` `open`, over the choice and
+  marks), a surface tinted towards the accent, a filled `◉ FOCUS` badge and its `#N` in the accent.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
   else folds the chosen row's group. In the flat list and by status the working
   sessions start folded as one line, "WORKING N" (`sections`); under a filter
