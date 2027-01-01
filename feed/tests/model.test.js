@@ -1118,6 +1118,7 @@ test("dueReads asks again next round after a failed read", () => {
   const due = (now) => dueReads(reads, [{ address: "a", status: "idle" }], () => "same", new Set(), now).length;
   due(1_000_000);
   assert.equal(due(1_000_000 + SETTLE_MS), 1);
+});
 
 test("adviceOf carries the persona's file (decide.src)", () => {
   assert.equal(adviceOf({ "decide.src": " ~/.config/herdr/personas/coder.md " }).src, "~/.config/herdr/personas/coder.md");
