@@ -27,7 +27,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, neighbour, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -69,6 +69,8 @@ const reads = new Map();
 // One command loop for the module, not one per view: a loop cancelled with its view leaves its
 // nextCommand() waiter behind in the host, and the next command goes to that dead waiter.
 let current = null;
+// The page view, which gets the keys back when the popup over it closes.
+let pageView = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
@@ -223,6 +225,7 @@ export default class Feed extends View {
     this.cx = cx;
     this.opened = Date.now();
     current = this;
+    if (this.page) pageView = this;
     if (!loop || loop.is_done()) {
       loop = cx.spawn(async () => {
         for (;;) {
@@ -307,6 +310,7 @@ export default class Feed extends View {
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
     else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
+    else if (c === "next" || c === "prev") this.walk(c === "next" ? 1 : -1);
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
@@ -600,8 +604,20 @@ export default class Feed extends View {
   // Moves the choice by d rows from where it is now.
   step(d) {
     this.stopJump();
-    const n = this.shown.length;
-    if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
+    const r = neighbour(this.shown ?? [], this.sel, this.at, d);
+    if (r) this.sel = r.address;
+  }
+
+  // The neighbour of the open session, opened: global keys, so they work from a terminal too. The
+  // popup only moves the choice. Not while a note or a snooze is typed: the jump takes the keyboard.
+  walk(d) {
+    if (this.noting || this.snoozing) return;
+    if (!this.page) return this.step(d);
+    // The window's focus is looked at once a second: take in a change since.
+    this.followFocus(this.cx);
+    const from = this.sel;
+    this.step(d);
+    if (this.sel !== from) this.go(this.chosen(), { passing: true });
   }
 
   // The app closes the copy: the same cleanup, whichever way it was closed.
@@ -708,7 +724,8 @@ export default class Feed extends View {
     this.closed = true;
     this.stopJump();
     this.hopTimer?.cancel();
-    if (current === this) current = null;
+    if (pageView === this) pageView = null;
+    if (current === this) current = pageView;
     for (const t of this.tasks) t.cancel();
     this.flash?.cancel();
   }
@@ -719,7 +736,8 @@ export default class Feed extends View {
     closeOverlay(props().overlay);
   }
 
-  go(r) {
+  // passing: on the way to another card, so its snooze and "wróciły" labels stay.
+  go(r, { passing = false } = {}) {
     if (!r) return;
     this.stopJump();
     // Followed for flow: what it waited on when opened, so its turn to working reads as a reply.
@@ -728,6 +746,7 @@ export default class Feed extends View {
     if (this.page) run("layout.switch", { name: props()?.focusLayout || "focus" });
     else this.dismiss();
     run("agent.focus", { terminal: r.address });
+    if (passing) return;
     // Opened: it is no longer waiting in "wróciły"; one opened from the snoozed list is back now.
     if (isSnoozed(r, Date.now())) this.unsnooze([r], "");
     else if (r.woke) this.label([r], "triage.woke=");
@@ -1289,7 +1308,7 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   alt-↑↓ open prev/next   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()

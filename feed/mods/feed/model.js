@@ -687,6 +687,12 @@ export function indexOf(rows, address, was = 0) {
   return i >= 0 ? i : Math.max(0, Math.min(was, rows.length - 1));
 }
 
+// The row d places from the chosen one, held at the ends. Counted from the address, not from the
+// place at the last draw, so two presses before a redraw move two rows.
+export function neighbour(rows, address, was, d) {
+  return rows[Math.max(0, Math.min(rows.length - 1, indexOf(rows, address, was) + d))];
+}
+
 const UNIT = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const STATUSES = Object.keys(RANK);
 
