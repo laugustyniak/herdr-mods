@@ -92,8 +92,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   One click on a card does what Enter does, and selects it; ctrl- or shift-click
   only marks it. Two parts of a card do their own thing instead, and only select it: a click on
   the P pill sets the next priority by hand (`nextPrio`: P1 → P2 → P3 → P4 → P1; an unrated card
-  shows a quiet `P-` outline and starts at P1), a right-click hands it back to the model (as
-  `alt-0`); on the page a click on `💤 <time>` opens the snooze box for that card.
+  shows a quiet `P-` outline and starts at P1; the pill shows it at once and it is set 1 s after the
+  last click, so the card doesn't move under the next click and P1 → P3 is one override), a
+  right-click hands it back to the model (as `alt-0`); on the page a click on `💤 <time>` opens the snooze box for that card.
 - Tokens in the filter box are taken out of the free text (`parseQuery`):
   `s:<space>` (prefix; `s:.` the current space, `focused().space`), `p:1,2`
   and `p:-` (unrated), `t:1,2` (tier, label `tier` as `1` or `T1`; `t:-` none), `decide:auto` (a pick
