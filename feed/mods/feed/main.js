@@ -27,7 +27,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, nextPrio, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -311,9 +311,8 @@ export default class Feed extends View {
     }
     else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
-      const addrs = targets.map((r) => r.address);
       this.marks.clear();
-      setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+      this.setPrios(targets.map((r) => r.address), p);
     }
     this.cx.notify();
   }
@@ -350,8 +349,26 @@ export default class Feed extends View {
     if (!rows.length) return;
     if (until <= now) return this.unsnooze(rows, "");
     this.settle(rows, `triage.snooze=${stampISO(until)}`);
-    const addrs = rows.map((r) => r.address);
-    setPrio(addrs, 4).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+    this.setPrios(rows.map((r) => r.address), 4);
+  }
+
+  // 1..4 by hand, or "auto"; the rows show it once read again.
+  setPrios(addrs, p) {
+    setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+  }
+
+  // A click on a part of a tile that does something of its own: neither the press nor the click
+  // reaches the card, which would open the session. The tile is selected; the page takes the keyboard.
+  own(el, id, r, onClick) {
+    return el.id(id).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((e, cx) => {
+        cx.stop_propagation();
+        this.sel = r.address;
+        onClick(e);
+        if (this.page) this.input.focus();
+        cx.notify();
+      });
   }
 
   // Ends the rows' snooze: woke is the triage.woke value ("" leaves them out of "wróciły"). The
@@ -1017,12 +1034,18 @@ export default class Feed extends View {
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           .child(div().flex_1())
-          .when(isSnoozed(r, now), (el) => el.child(div().flex_none().text_size(12).text_color(o.muted).child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
+          .when(isSnoozed(r, now), (el) => el.child(this.own(div(), `fd-zz-${r.address}`, r, () => this.startSnooze([r]))
+            .flex_none().text_size(12).text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip("snooze again").child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
-          .when(r.prio != null, (el) =>
-            el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-              .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
+          // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
+          .child(this.own(div(), `fd-prio-${r.address}`, r, () => this.setPrios([r.address], nextPrio(r.prio)))
+            .flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
+            .tooltip("click: next priority · right-click: the model's")
+            .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), this.setPrios([r.address], "auto")))
+            .when(r.prio != null, (el) => el.text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)))
+            .when(r.prio == null, (el) => el.text_color(o.dim).border(1).border_color(o.line))
+            .child(r.prio == null ? "P-" : `P${r.prio}${r.guess ? "?" : ""}`)),
       )
       // How full the context is, where the agent says; colour only in the bar, amber from 80%.
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
