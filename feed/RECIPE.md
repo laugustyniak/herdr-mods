@@ -236,6 +236,34 @@ Popup behaviour is unchanged.
   so remote (`machine/...`) agents work. `tab` moves between the filter and
   the focus field.
 
+- Three buttons in the filter box switch the page: List, Single, Stats. List or Single is kept in
+  `localStorage` (`presentation`); Stats is not, so a restart never opens on it.
+- Single draws one card as large as the panel (name wrapped, report up to 8 lines), with Previous / Next,
+  Open session and Session Info (the `session-info` mod as a dialog). The wheel, the arrows and
+  `alt-down` / `alt-up` only move the choice here; nothing opens. It starts on the session focused in
+  the window and follows it, also one the filter hides ("Outside filter").
+- A right-click on a card (the popup too) opens a menu: Reprioritize rates that session alone, Close
+  session… asks as `alt-x` does.
+- "Run prioritization" next to the focus field saves the focus and rates every session again
+  (`alt-r` does the same when there is a focus field), with `12/53 processed` beside it. It calls
+  `herdr-prio --force --focus-file <f> --progress-file <f> [-- <address>]`, so it needs a herdr-prio
+  with those options; the prop `rerank` is used only for the plain re-rank.
+
+## Stats (page)
+
+- Read only, and counted from what Herdr still keeps: `terminal.list {all: true}` over `hc connect`,
+  every 15 s while it is open. Removed records and offline servers leave gaps; the panel says so and
+  names the servers it can't reach. Esc goes back to the list.
+- `sessionStats` in `stats.js` counts only terminals that run an agent. `‹ ›` pick a day: a session is
+  present on it when it started by then and had not finished before it. Below: live by state, agent,
+  space and server.
+- Projects come first: `stats-projects.py` prints the frontmatter (`title`, `tier`, `status`, `cel`,
+  `herdr`, `repo`, `aliases`) of every `MOC-*.md` under `$HERDR_PRIO_PROJECTS`, default
+  `~/Documents/second-brain/10-Projects`. A session belongs to the project whose `repo` is a folder on
+  its path, else whose `herdr` is its space, else whose name or alias matches; a name two projects share
+  matches neither. The rest is "Unmapped sessions".
+- A click on a project unfolds its sessions by priority; a click on a session opens it.
+
 ## Snooze (page)
 
 - `alt-p` turns the filter box into a snooze box for the marked rows, else the selected one, and the
@@ -315,6 +343,8 @@ the tail from the end; take the last `type: "assistant"` entry with a
 - `mod.json`: overlay popup, `place: "none"`.
 - `main.js`: the view. `model.js`: pure helpers (sentences, repo name, sort,
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
+- `stats.js`: the Stats counts (tests in `../../tests/stats.test.js`). `stats-projects.py`: the
+  project list for them, Python standard library only.
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
 - `keys.json`: `ctrl-alt-f` opens it, `alt-down` / `alt-up` open the next / previous card; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
