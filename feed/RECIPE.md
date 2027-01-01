@@ -165,7 +165,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   a time (`pooled`).
 - Reply time is `status_ms` of `hc get <addr> --json`.
 - Agent text, first that exists: the last assistant text of the Claude Code
-  transcript; Claude's `status.msg`; the cleaned end of `hc read --lines 30`.
+  transcript; Claude's `status.msg`; the cleaned end of `hc read` (never
+  `--lines`: on a full-screen agent it scrolls the program and holds typed keys).
   Then the last 3 sentences, markdown stripped, at most 320 characters (the end
   is kept). The screen's end drops frames, prompts, cursor blocks and agents'
   status bars (model and tok/s, context, cache, cost, key hints).
