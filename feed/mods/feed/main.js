@@ -24,9 +24,9 @@
 // runs on), else Claude's status message, else the end of its screen.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
-import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
+import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
 import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, dueReads, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
 
 const POLL_MS = 5000;
@@ -72,6 +72,8 @@ let current = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
+// A herdr-decide run started here: one at a time, and the rows it is deciding.
+const deciding = new Set();
 // Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
 const waking = new Set();
 // "address|snooze label" already announced as back.
@@ -103,6 +105,16 @@ done
 const EXPAND = String.raw`case "$1" in "~/"*) p="$HOME/\${1#"~/"}";; *) p="$1";; esac`.replace(/\\\$/g, "$");
 const READ_FOCUS = `${EXPAND}; cat "$p" 2>/dev/null`;
 const WRITE_FOCUS = `${EXPAND}; printf '%s\\n' "$2" > "$p"`;
+// $1 = a persona file (decide.src), opened in the editor.
+const OPEN_RULES = `${EXPAND}; exec \${EDITOR:-nvim} "$p"`;
+// $1 = a session's folder, $2 = a persona file: the session's own rules, where herdr-decide reads them
+// first (<repo>/.claude/decide.md; outside git, decide.md in the folder), made from $2 when missing.
+const EDIT_RULES = 'case "$2" in "~/"*) t="$HOME/${2#"~/"}";; *) t="$2";; esac; ' +
+  'if top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then f="$top/.claude/decide.md"; else f="$1/decide.md"; fi; ' +
+  '[ -f "$f" ] || { mkdir -p "$(dirname "$f")" && cp "$t" "$f"; } && exec ${EDITOR:-nvim} "$f"';
+// The persona files herdr-decide reads on this machine, whatever machine the session runs on.
+const PERSONAS = "~/.config/herdr/personas/";
+const DECIDE = '"$HOME/.local/bin/herdr-decide"';
 
 export default class Feed extends View {
   init(_props, cx) {
@@ -112,6 +124,8 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
+    // The card whose P pill menu is open (address), or null.
+    this.prioMenu = null;
     // Option letters clicked on a card, by "address reply-time": a new reply has new options.
     this.letters = new Map();
     this.seen = new Map();
@@ -275,8 +289,9 @@ export default class Feed extends View {
   }
 
   command(c) {
-    // Any key of Feed's means the user is busy here: a waiting jump is off.
+    // Any key of Feed's means the user is busy here: a waiting jump is off, an open menu closes.
     this.stopJump();
+    this.prioMenu = null;
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
@@ -301,6 +316,7 @@ export default class Feed extends View {
     }
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
+    else if (c === "decide" && targets.length) this.decide(targets);
     else if (c === "sort") this.by = next(this.sorts, this.by);
     else if (c === "fold") {
       folds = foldKey(folds, this.sections ?? [], this.group, sel);
@@ -313,9 +329,8 @@ export default class Feed extends View {
     }
     else if (c.startsWith("prio-") && targets.length) {
       const p = c.slice(5) === "auto" ? "auto" : Number(c.slice(5));
-      const addrs = targets.map((r) => r.address);
       this.marks.clear();
-      setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+      this.setPrios(targets.map((r) => r.address), p);
     }
     this.cx.notify();
   }
@@ -352,8 +367,26 @@ export default class Feed extends View {
     if (!rows.length) return;
     if (until <= now) return this.unsnooze(rows, "");
     this.settle(rows, `triage.snooze=${stampISO(until)}`);
-    const addrs = rows.map((r) => r.address);
-    setPrio(addrs, 4).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+    this.setPrios(rows.map((r) => r.address), 4);
+  }
+
+  // 1..4 by hand, or "auto"; the rows show it once read again.
+  setPrios(addrs, p) {
+    return setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+  }
+
+  // A click on a part of a tile that does something of its own: neither the press nor the click
+  // reaches the card, which would open the session. The tile is selected; the page takes the keyboard.
+  own(el, id, r, onClick, focus = true) {
+    return el.id(id).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((e, cx) => {
+        cx.stop_propagation();
+        this.sel = r.address;
+        onClick(e);
+        if (this.page && focus) this.input.focus();
+        cx.notify();
+      });
   }
 
   // Ends the rows' snooze: woke is the triage.woke value ("" leaves them out of "wróciły"). The
@@ -511,6 +544,45 @@ export default class Feed extends View {
       ? { title: "Re-rank done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
       : { title: "Re-rank failed", body: r.stderr.trim().slice(-300), level: "error" });
     if (current && !current.closed) current.poll(current.cx);
+  }
+
+  // herdr-decide on these rows now (--force: also the unchanged ones), then they are read again.
+  async decide(rows) {
+    if (deciding.size) return notify({ title: "Decide", body: "Already running", level: "warning", timeout: 3000 });
+    const addrs = rows.map((r) => r.address);
+    for (const a of addrs) deciding.add(a);
+    this.cx.notify();
+    notify({ title: "Decide", body: `Deciding ${addrs.length} session(s)...`, timeout: 3000 });
+    const r = await exec("zsh", ["-lc", `${DECIDE} --force "$@"`, "herdr-decide", ...addrs], { timeout: 300000 })
+      .catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+    deciding.clear();
+    await pooled(addrs, (a) => this.refresh(a));
+    notify(r.code === 0
+      ? { title: "Decide done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
+      : { title: "Decide failed", body: r.stderr.trim().slice(-300), level: "error" });
+    this.cx.notify();
+  }
+
+  // The persona file a suggestion followed, in $EDITOR in a new tab. Only here: a remote session's file
+  // is on its machine, so it is only named.
+  openRules(r) {
+    if (r.host !== "local" && !r.src.startsWith(PERSONAS)) return notify({ title: "Decide rules", body: `${r.host}: ${r.src}`, timeout: 8000 });
+    this.editor(["zsh", "-lc", OPEN_RULES, "rules", r.src]);
+  }
+
+  // Right-click on ⚡: the session's own rules, made from its persona's file when it has none; a
+  // session already on its own decide.md gets that one.
+  editRules(r) {
+    if (r.host !== "local") return notify({ title: "Decide rules", body: `${r.host}: make <repo>/.claude/decide.md there`, timeout: 8000 });
+    if (r.src && !r.src.startsWith(PERSONAS)) return this.openRules(r);
+    if (!r.cwd) return;
+    this.editor(["zsh", "-lc", EDIT_RULES, "rules", r.cwd, r.src || `${PERSONAS}coder.md`], r.cwd);
+  }
+
+  // An editor in a new tab; the popup goes first, or it would cover it.
+  editor(argv, folder) {
+    if (!this.page) this.dismiss("rules");
+    run("tab.new", { name: "decide rules", argv, ...(folder ? { folder } : {}) });
   }
 
   chosen() {
@@ -805,7 +877,7 @@ export default class Feed extends View {
     this.said.set(a.address, next);
     const seen = reads.get(a.address);
     if (seen) seen.at = Date.now();
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human", "src"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -842,6 +914,7 @@ export default class Feed extends View {
         persona: s.persona ?? "",
         why: s.why ?? "",
         human: s.human ?? "",
+        src: s.src ?? "",
       };
     });
   }
@@ -970,7 +1043,47 @@ export default class Feed extends View {
     };
     return h_flex().flex_none().pl(17).h(20).gap(4).items_center()
       .children(["a", "b", "c"].map(letter))
-      .child(div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
+      // The persona's file, when herdr-decide names it: a click opens it, the tooltip says where it is.
+      .child(r.src
+        ? this.own(div(), `fd-rules-${r.address}`, r, () => this.openRules(r), false).min_w(0).truncate().pl(4).text_size(11.5)
+          .text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip(`rules: ${r.src}`).child(line)
+        : div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
+  }
+
+  // The P pill: a click opens a menu of P1..P4 and the model's; right-click is the model's at once.
+  // Unrated shows a quiet P-. The menu closes on a pick, a press outside it or any Feed key.
+  pill(o, r) {
+    const open = this.prioMenu === r.address;
+    const p = r.prio;
+    const trigger = this.own(div(), `fd-prio-${r.address}`, r, () => (this.prioMenu = open ? null : r.address), false)
+      .flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
+      .tooltip("click: choose the priority · right-click: the model's")
+      .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.prioMenu = null), this.setPrios([r.address], "auto"), cx.notify()))
+      .when(p != null, (el) => el.text_color(readable(prioColor(o.t, p), o.selected, o.fg)).bg(tint(prioColor(o.t, p), 0.16)))
+      .when(p == null, (el) => el.text_color(o.dim).border(1).border_color(o.line))
+      .child(p == null ? "P-" : `P${p}${r.guess ? "?" : ""}`);
+    const item = (value, label, color) => div().id(`fd-pm-${r.address}-${value}`).px(10).py(5).rounded(5).cursor_pointer()
+      .text_color(color).hover((el) => el.bg(o.hover)).when(value === p, (el) => el.font_bold())
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.prioMenu = null;
+        this.setPrios([r.address], value);
+        cx.notify();
+      })
+      .child(label);
+    const menu = v_flex().id(`fd-pmenu-${r.address}`).p(4).gap(1).min_w(200).rounded(8).border(1).border_color(o.line)
+      .bg(o.selected).text_size(12.5)
+      .on_mouse_down_out((_e, cx) => this.prioMenu === r.address && ((this.prioMenu = null), cx.notify()))
+      .children([...LEVELS.map(([n, name]) => item(n, `P${n}  ${name}`, readable(prioColor(o.t, n), o.selected, o.fg))),
+        item("auto", "auto · the model's", o.muted)]);
+    return Popup.new(`fd-pp-${r.address}`, trigger).anchor("top_right").when(open, (el) => el.content(menu));
+  }
+
+  // A button on line 1 of a card: a glyph in a thin frame, big enough to hit.
+  button(o, id, r, glyph, tip, onClick) {
+    return this.own(div(), id, r, onClick).flex_none().px(6).rounded(5).border(1).border_color(o.line)
+      .text_size(15).text_color(o.muted).hover((el) => el.border_color(o.muted).text_color(o.fg)).tooltip(tip).child(glyph);
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
@@ -1024,12 +1137,18 @@ export default class Feed extends View {
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           .child(div().flex_1())
-          .when(isSnoozed(r, now), (el) => el.child(div().flex_none().text_size(12).text_color(o.muted).child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
+          .when(isSnoozed(r, now), (el) => el.child(this.own(div(), `fd-zz-${r.address}`, r, () => this.startSnooze([r]))
+            .flex_none().text_size(12).text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip("snooze again").child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
+          // herdr-decide on this session now.
+          // Snooze this one (the page; a snoozed card has its time instead), decide now.
+          .when(this.page && !isSnoozed(r, now), (el) => el.child(this.button(o, `fd-snooze-${r.address}`, r, "💤", "snooze (alt-p)", () => this.startSnooze([r]))))
+          .child(this.button(o, `fd-decide-${r.address}`, r, deciding.has(r.address) ? "…" : "⚡", "decide now (alt-i) · right-click: this session's rules", () => this.decide([r]))
+            .when(deciding.has(r.address), (el) => el.text_color(o.accent))
+            .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r))))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
-          .when(r.prio != null, (el) =>
-            el.child(div().flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-              .text_color(readable(prioColor(o.t, r.prio), o.selected, o.fg)).bg(tint(prioColor(o.t, r.prio), 0.16)).child(`P${r.prio}${r.guess ? "?" : ""}`))),
+          // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
+          .child(this.pill(o, r)),
       )
       // How full the context is, where the agent says; colour only in the bar, amber from 80%.
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
@@ -1143,8 +1262,8 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
-      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
       .id("feed")
