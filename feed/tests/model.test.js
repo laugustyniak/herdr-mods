@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks, dueReads, SETTLE_MS, STALE_MS } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, neighbour, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks, dueReads, SETTLE_MS, STALE_MS } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -75,6 +75,16 @@ test("indexOf: the chosen address survives a reorder, a vanished one falls back 
   assert.equal(indexOf([a[0], a[2]], "t2", 1), 1);
   assert.equal(indexOf([a[0]], "t2", 2), 0);
   assert.equal(indexOf([], null, 0), 0);
+});
+
+test("neighbour: the next row by address, held at the ends", () => {
+  const a = [{ address: "t1" }, { address: "t2" }, { address: "t3" }];
+  assert.equal(neighbour(a, "t1", 0, 1).address, "t2");
+  // A second press before a redraw: the old place is still 0.
+  assert.equal(neighbour(a, "t2", 0, 1).address, "t3");
+  assert.equal(neighbour(a, "t3", 2, 1).address, "t3");
+  assert.equal(neighbour(a, "t1", 0, -1).address, "t1");
+  assert.equal(neighbour([], null, 0, 1), undefined);
 });
 
 test("dayISO is the local day, with an offset in days", () => {

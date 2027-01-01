@@ -91,6 +91,11 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   switching sessions in the main view moves Feed too (only on a change: the arrows stay free). That
   card is marked so it can't be missed: a 3 px accent border (`cardBorder` `open`, over the choice and
   marks), a surface tinted towards the accent, a filled `◉ FOCUS` badge and its `#N` in the accent.
+- `alt-shift-down` / `alt-shift-up` (global, so from a terminal too) open the card below / above the
+  open session, in the list as drawn; nothing at the ends (`neighbour`). Passing a card leaves its
+  snooze and `triage.woke` labels alone, unlike a click or Enter. Ignored while a note or a snooze is
+  typed; in the popup they only move the choice. The app sends mod commands to shown copies only:
+  with Feed behind another panel tab they do nothing.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
   else folds the chosen row's group. In the flat list and by status the working
   sessions start folded as one line, "WORKING N" (`sections`); under a filter
@@ -275,8 +280,8 @@ remembered in localStorage like density.
   Feed again.
 - `focused()` can't see a mod's field: it keeps naming the terminal underneath. Feed knows its own
   fields, not other mods': a jump can still take the keyboard from another panel's text box.
-- No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
-  Click the previous tile instead.
+- To go back after a jump, click the card: `alt-shift-up` opens the card above, which need not be the
+  one you came from.
 - `flowStep`, `flowBlock`, `flowNext`, `userSentSince`, `inputDraft` and `holds` in model.js are the
   pure parts, with tests.
 
@@ -299,6 +304,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it, `alt-shift-down` / `alt-shift-up` open the next / previous card; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.
