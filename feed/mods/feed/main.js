@@ -1308,7 +1308,7 @@ export default class Feed extends View {
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
       : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   alt-shift-↑↓ open prev/next   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   alt-↑↓ open prev/next   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()

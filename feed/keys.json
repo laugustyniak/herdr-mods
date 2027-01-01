@@ -1,8 +1,10 @@
 {
   "global": {
     "ctrl-alt-f": "mod.open:feed",
-    "alt-shift-down": "feed.next",
-    "alt-shift-up": "feed.prev"
+    "alt-down": "feed.next",
+    "alt-up": "feed.prev",
+    "alt-shift-down": "agent.next",
+    "alt-shift-up": "agent.prev"
   },
   "mod:feed": {
     "tab": "feed.group",
