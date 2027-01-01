@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, neighbour, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks, dueReads, SETTLE_MS, STALE_MS } from "../mods/feed/model.js";
+import { answerOf, plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, neighbour, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks, dueReads, SETTLE_MS, STALE_MS } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -1144,4 +1144,27 @@ test("cardBorder: the focused session's card wins with the thickest accent borde
 test("ranks: #N in the order drawn, folded groups counted, woken first", () => {
   const list = [{ repo: WOKEN, rows: [{ address: "w" }] }, { repo: "working", folded: true, rows: [{ address: "x" }, { address: "y" }] }, { repo: "", rows: [{ address: "a" }] }];
   assert.deepEqual([...ranks(list)], [["w", 1], ["x", 2], ["y", 3], ["a", 4]]);
+});
+
+test("answerOf: how far decide now is, and for how long the card says it", () => {
+  const now = 1000 * 1000, line = (label, after = 0, since = 0) => answerOf(label, since, now + after * 1000)?.line ?? null;
+  for (const none of [undefined, "", "junk", "other 1000 x"]) assert.equal(answerOf(none, 0, now), null);
+  assert.deepEqual(answerOf("writing 1000", 0, now), { running: true, line: "⚡ writing the answer…" });
+  assert.deepEqual(answerOf("sending 1000 a, and test", 0, now), { running: true, line: "⚡ sending: a, and test" });
+  assert.deepEqual(answerOf("sent 1000 a", 0, now), { running: false, line: "⚡ sent: a" });
+  assert.equal(line("writing 1000", 201), null);
+  assert.equal(line("sent 1000 a", 31), null);
+  assert.equal(line("failed 1000 merge", 590), "⚡ not sent: merge");
+  assert.equal(line("failed 1000 merge", 601), null);
+  // The session worked or ended a turn since.
+  assert.equal(line("failed 1000 merge", 60, now + 30000), null);
+});
+
+test("the answer's line takes the suggestion's place and height", () => {
+  const row = { next: "n", pick: "a", human: "0", text: "t" };
+  const plain = tileParts(row, { compact: false });
+  const answer = { running: false, line: "⚡ sent: a" };
+  const answered = tileParts({ ...row, answer }, { compact: false });
+  assert.deepEqual([answered.suggest, answered.answer], [null, answer]);
+  assert.equal(rowHeight(answered, 80), rowHeight(plain, 80));
 });

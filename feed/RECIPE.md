@@ -63,10 +63,17 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   when there is a pick (`a`, `b` or `c`) or `decide.human=1`; without the labels
   nothing changes. A click on a letter selects the card and lights the letter (a
   second click takes it back); it does not open the session and sends nothing.
-  Next step, not built: send the chosen letter to the session.
-- Decide on demand: a `⚡` on line 1 of every card, and `alt-i` for the marked rows (else the selected
-  one), run `herdr-decide --force <addresses>` (`zsh -lc`, one run at a time; `…` on its cards while
-  it runs), then read those rows again. It only writes the labels above.
+- Decide now: a `⚡` on line 1 of every card, and `alt-i` on one row, answer the session:
+  `herdr-decide --answer <address>` (`zsh -lc`) writes the text to type and sends it with Enter, and the
+  session gets the focus at once (as Enter does). It is started with `nohup`, on its own: opening a
+  session closes the popup or swaps the page's layout, and whatever a closed view awaits never
+  returns. It says how far it is in the label `decide.answer` (`<phase> <unix seconds> <text>`); in
+  place of the suggestion the card says `⚡ writing the answer…`, `sending: …`, `sent: …` (half a
+  minute) or `not sent: <why>` (ten minutes, or until the session's state changes): text colour only,
+  accent while it runs (`answerOf`). herdr-decide decides what is never sent: to a session that works,
+  is blocked, has unsent text or a new reply, and what only the person may approve.
+- `alt-i` on several marked rows runs `herdr-decide --force <addresses>` (one run at a time; `…` on
+  its cards while it runs), then reads those rows again. It only writes the labels above.
 - Where the suggestion's rules are: herdr-decide labels `decide.src` (the persona file, `~` for home).
   The `<persona>: <reason>` text then opens that file in `$EDITOR` (`tab.new` with `argv`, `~/`
   expanded in the shell; the popup closes first, the page leaves the keyboard to the editor) and its

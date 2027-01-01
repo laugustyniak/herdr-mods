@@ -236,6 +236,19 @@ export function suggestionOf({ pick = "", persona = "", why = "", human = "" }) 
   return pick ? { pick, line: [persona, why].filter(Boolean).join(": ") } : null;
 }
 
+// How far "decide now" is, from the label herdr-decide --answer keeps ("<phase> <unix seconds> <text>"):
+// { running, line }, or null. A sent one goes after half a minute; the reason nothing was sent stays ten,
+// or until the session's state changes (since). One running for longer than it can has died.
+const ANSWER = {
+  writing: ["writing the answer…", 200], sending: ["sending", 200], sent: ["sent", 30], failed: ["not sent", 600],
+};
+export function answerOf(label, since, now) {
+  const [, phase, at, text] = /^(\w+) (\d+) ?(.*)$/s.exec(String(label ?? "")) ?? [];
+  const [word, lasts] = ANSWER[phase] ?? [];
+  if (!word || now / 1000 - at > lasts || (phase === "failed" && since > (Number(at) + 1) * 1000)) return null;
+  return { running: phase === "writing" || phase === "sending", line: `⚡ ${[word, text.trim()].filter(Boolean).join(": ")}` };
+}
+
 // The decide: token a row answers to. "auto" only when the labels say the pick needs no human.
 export function decideOf({ pick = "", human = "" }) {
   return human === "1" ? "human" : pick && human === "0" ? "auto" : "";
@@ -246,11 +259,12 @@ export function decideOf({ pick = "", human = "" }) {
 // a next line shows one line of the report. `text` null: no report at all. Note and reason are the
 // page's (the popup says the chosen row's reason in its footer). `wrap`: lines the next line takes.
 export function tileParts(r, { compact, on = false, page = false }) {
-  const { next = "", text = "", note = "", reason = "", ctx = null } = r;
+  const { next = "", text = "", note = "", reason = "", ctx = null, answer = null } = r;
   const long = !compact || on;
   return {
     next, wrap: on ? 2 : 1,
-    suggest: suggestionOf(r),
+    answer,
+    suggest: answer ? null : suggestionOf(r),
     text: long ? (text || !next ? text : null) : next ? null : text,
     lines: long ? REPORT_LINES : 1,
     note: page ? note : "",
@@ -264,11 +278,11 @@ export function tileParts(r, { compact, on = false, page = false }) {
 export const nextLines = (next, wrap, perLine) => Math.min(wrap, Math.max(1, Math.ceil(next.length / Math.max(1, perLine - 12))));
 
 // About how tall a card is: its border and padding (22), the name (23), the two lines of where it
-// is (39), then the next line, the suggestion, the report, the note and the reason where shown, 5 px
+// is (39), then the next line, the suggestion (or what "decide now" is doing in its place), the report, the note and the reason where shown, 5 px
 // between each.
-export function rowHeight({ next = "", wrap = 1, suggest = null, text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
+export function rowHeight({ next = "", wrap = 1, suggest = null, answer = null, text = "", note = "", reason = "", ctx = null }, perLine, reportLines = REPORT_LINES) {
   const lines = (s, max = Infinity) => Math.min(max, Math.max(1, Math.ceil(s.length / perLine)));
-  return 22 + 23 + 39 + 5 + (next ? 5 + nextLines(next, wrap, perLine) * 19.5 : 0) + (suggest ? 5 + 20 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
+  return 22 + 23 + 39 + 5 + (next ? 5 + nextLines(next, wrap, perLine) * 19.5 : 0) + (suggest || answer ? 5 + 20 : 0) + (text == null ? 0 : 5 + lines(text, reportLines) * 19.5)
     + (note ? 5 + lines(note) * 20 : 0) + (reason ? 5 + 19 : 0) + (ctx == null ? 0 : 7);
 }
 
