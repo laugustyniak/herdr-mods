@@ -325,11 +325,14 @@ export const wakeDue = (r, now) => String(r.snooze ?? "").includes("T") && !isSn
 
 // What the snooze picker takes, lowercase: 1 / 3 (hours), e (18:00, after it tomorrow 9:00),
 // t (tomorrow 9:00), w (Monday 9:00), m (a week), a span (2h, 45m, 3d, 1w), a weekday (pn, śr, fri:
-// the next one, 9:00), a clock time (today, else tomorrow) or a date (9:00). The moment, or null.
+// the next one, 9:00), a clock time (today, else tomorrow), a date (9:00) or 0 / teraz (now). The
+// moment, or null.
 const WEEKDAYS = { nd: 0, nie: 0, ndz: 0, sun: 0, pn: 1, pon: 1, mon: 1, wt: 2, wto: 2, tue: 2, sr: 3, "śr": 3, wed: 3,
   cz: 4, czw: 4, thu: 4, pt: 5, pia: 5, "pią": 5, fri: 5, sb: 6, so: 6, sob: 6, sat: 6 };
 export function snoozeUntil(text, now) {
   const w = String(text ?? "").trim().toLowerCase();
+  // Now: back at once (the picker's way to end a snooze early).
+  if (w === "0" || w === "teraz" || w === "now") return now;
   const day = (plus, h = 9, mi = 0) => {
     const d = new Date(now);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plus, h, mi).getTime();
@@ -749,6 +752,7 @@ export function select(rows, filter, { here = null, now = 0 } = {}) {
     (!q.decide.length || q.decide.includes(decideOf(r))) &&
     !q.noDecide.includes(decideOf(r)) &&
     (!q.age || (r.since > 0 && now - r.since > q.age)) &&
+    (!q.snoozed || isSnoozed(r, now)) &&
     matches(r, q.text));
 }
 

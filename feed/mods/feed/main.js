@@ -72,6 +72,8 @@ let loop = null;
 let reranking = false;
 // Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
 const waking = new Set();
+// "address|snooze label" already announced as back.
+const announced = new Set();
 // The topics command: one run at a time, and when it was last tried.
 let tagging = false;
 let tagTried = 0;
@@ -288,7 +290,7 @@ export default class Feed extends View {
     else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
     else if (c === "unmark") this.marks.clear();
     // A bulk change clears the marks, so the next key is about the selected row again.
-    else if (c === "done" && this.page && targets.length) this.settle(targets, `triage.done=${dayISO(Date.now())}`);
+    else if (c === "done" && this.page && targets.length) this.settle(targets, `triage.done=${dayISO(Date.now())}`, "triage.snooze=");
     else if (c === "snooze" && this.page && targets.length) this.startSnooze(targets);
     else if (c === "flow" && this.page) {
       this.flow = !this.flow;
@@ -338,30 +340,42 @@ export default class Feed extends View {
   }
 
   // Snoozed rows get P4 by hand: put off, so not important now. Waking hands them back to the model.
+  // 0 / teraz ends their snooze now instead.
   saveSnooze(text) {
-    const until = snoozeUntil(text, Date.now());
+    const now = Date.now();
+    const until = snoozeUntil(text, now);
     if (!until) return notify({ title: "Snooze", body: `Not a time: “${text.trim()}”`, level: "warning", timeout: 3000 });
     const rows = this.rows().filter((r) => this.snoozing.includes(r.address));
     this.endNote();
     if (!rows.length) return;
+    if (until <= now) return this.unsnooze(rows, "");
     this.settle(rows, `triage.snooze=${stampISO(until)}`);
     const addrs = rows.map((r) => r.address);
     setPrio(addrs, 4).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
   }
 
-  // Snoozes that are over: one reminder, the rows go to the "wróciły" group and are rated again.
+  // Ends the rows' snooze: woke is the triage.woke value ("" leaves them out of "wróciły"). The
+  // priority goes back to the model, rated at once; only rows whose labels were written.
+  async unsnooze(rows, woke) {
+    const failed = await this.label(rows, "triage.snooze=", `triage.woke=${woke}`);
+    const addrs = rows.map((r) => r.address).filter((a) => !failed.includes(a));
+    if (addrs.length) await setPrio(addrs, "auto").catch(() => {});
+    await pooled(addrs, (a) => this.refresh(a));
+    this.cx.notify();
+  }
+
+  // Snoozes that are over: a reminder, once per snooze label (a failed write is tried again quietly),
+  // then the rows go to the "wróciły" group and are rated again.
   async wake() {
     const now = Date.now();
     const due = this.rows().filter((r) => wakeDue(r, now) && !waking.has(r.address));
     if (!due.length) return;
     for (const r of due) waking.add(r.address);
     try {
-      notify({ title: "Wraca ze snooze", body: due.map((r) => r.name).join(", "), timeout: 10000 });
-      await this.label(due, "triage.snooze=", `triage.woke=${stampISO(now)}`);
-      const addrs = due.map((r) => r.address);
-      await setPrio(addrs, "auto").catch(() => {});
-      await pooled(addrs, (a) => this.refresh(a));
-      this.cx.notify();
+      const fresh = due.filter((r) => !announced.has(`${r.address}|${r.snooze}`));
+      for (const r of fresh) announced.add(`${r.address}|${r.snooze}`);
+      if (fresh.length) notify({ title: "Wraca ze snooze", body: fresh.map((r) => r.name).join(", "), timeout: 10000 });
+      await this.unsnooze(due, stampISO(now));
     } finally {
       for (const r of due) waking.delete(r.address);
     }
@@ -425,15 +439,16 @@ export default class Feed extends View {
     if (!this.marks.delete(address)) this.marks.add(address);
   }
 
-  // Writes a label of the page; a remote agent's too (hc takes the address).
+  // Writes a label of the page; a remote agent's too (hc takes the address). The addresses it failed on.
   async label(rows, ...kv) {
     const failed = (await pooled(rows, async (r) => {
       const x = await hc(["label", r.address, ...kv]).catch((e) => ({ code: 1, stderr: String(e) }));
       await this.refresh(r.address);
-      return x.code !== 0 && `${r.name}: ${x.stderr.trim().slice(-200)}`;
+      return x.code !== 0 && { address: r.address, why: `${r.name}: ${x.stderr.trim().slice(-200)}` };
     })).filter(Boolean);
-    if (failed.length) notify({ title: "Triage", body: failed.join("\n"), level: "error" });
+    if (failed.length) notify({ title: "Triage", body: failed.map((f) => f.why).join("\n"), level: "error" });
     this.cx.notify();
+    return failed.map((f) => f.address);
   }
 
   startNote(r) {
@@ -621,8 +636,9 @@ export default class Feed extends View {
     if (this.page) run("layout.switch", { name: props()?.focusLayout || "focus" });
     else this.dismiss();
     run("agent.focus", { terminal: r.address });
-    // Opened: it is no longer waiting in "wróciły".
-    if (r.woke) this.label([r], "triage.woke=");
+    // Opened: it is no longer waiting in "wróciły"; one opened from the snoozed list is back now.
+    if (isSnoozed(r, Date.now())) this.unsnooze([r], "");
+    else if (r.woke) this.label([r], "triage.woke=");
   }
 
   // The repo of a folder on a machine: where its .git lives (a worktree's too), asked once.
@@ -867,7 +883,7 @@ export default class Feed extends View {
   // The snooze picker's presets as buttons in place of the chips; a click snoozes at once. The box takes
   // the same keys, or any time snoozeUntil reads, with Enter.
   snoozeRow(o, now) {
-    const presets = [["1", "1h"], ["3", "3h"], ["e", "18:00"], ["t", "jutro 9:00"], ["w", "pn 9:00"], ["m", "+7d"]];
+    const presets = [["1", "1h"], ["3", "3h"], ["e", "18:00"], ["t", "jutro 9:00"], ["w", "pn 9:00"], ["m", "+7d"], ["0", "teraz"]];
     return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(presets.map(([key, label]) =>
       h_flex().id(`fd-snooze-${key}`).flex_none().px(6).py(2).gap(5).items_center().rounded(5).text_size(11)
         .border(1).border_color(o.line).text_color(o.fg).cursor_pointer().hover((el) => el.border_color(o.muted))

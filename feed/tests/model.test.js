@@ -1043,6 +1043,7 @@ test("snoozeUntil: presets, spans, weekdays, a clock time, a date; anything else
   assert.equal(snoozeUntil("15:30", fri), at(2027, 1, 1, 15, 30));
   assert.equal(snoozeUntil("9:00", fri), at(2027, 1, 2, 9));
   assert.equal(snoozeUntil("2027-01-15", fri), at(2027, 1, 15, 9));
+  for (const now of ["0", "teraz", "now"]) assert.equal(snoozeUntil(now, fri), fri, now);
   for (const bad of ["", "x", "0h", "25:00", "2026-12-01", "h"]) assert.equal(snoozeUntil(bad, fri), null, bad);
 });
 
@@ -1071,6 +1072,8 @@ test("visible: the page hides snoozed rows; st:snoozed shows only them", () => {
   assert.deepEqual(visible(rows, "st:snoozed", now).map((r) => r.address), ["z"]);
   assert.deepEqual(visible(rows, "st:sn", now).map((r) => r.address), ["z"]);
   assert.equal(parseQuery("st:snoozed").snoozed, true);
+  // The popup has no page filter: select itself keeps only the snoozed.
+  assert.deepEqual(select(rows, "st:snoozed", { now }).map((r) => r.address), ["z"]);
   assert.deepEqual(parseQuery("st:snoozed").status, []);
 });
 
