@@ -24,14 +24,12 @@
 // runs on), else Claude's status message, else the end of its screen.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
-import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, nextPrio, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
+import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
 
 const POLL_MS = 5000;
-// How long the P pill waits after the last click before the priority is set.
-const PILL_MS = 1000;
 const BATCH = 8;
 const LOAD_MS = 12000;
 // The chosen row is kept inside the list's measured height (LIST_MAX until it is known); rows are
@@ -124,8 +122,8 @@ export default class Feed extends View {
     this.at = 0;
     // Addresses of the marked rows.
     this.marks = new Set();
-    // P pill clicks not set yet, by address: { p, timer }.
-    this.pills = new Map();
+    // The card whose P pill menu is open (address), or null.
+    this.prioMenu = null;
     // Option letters clicked on a card, by "address reply-time": a new reply has new options.
     this.letters = new Map();
     this.seen = new Map();
@@ -289,8 +287,9 @@ export default class Feed extends View {
   }
 
   command(c) {
-    // Any key of Feed's means the user is busy here: a waiting jump is off.
+    // Any key of Feed's means the user is busy here: a waiting jump is off, an open menu closes.
     this.stopJump();
+    this.prioMenu = null;
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
@@ -372,25 +371,6 @@ export default class Feed extends View {
   // 1..4 by hand, or "auto"; the rows show it once read again.
   setPrios(addrs, p) {
     return setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
-  }
-
-  // A click on the P pill: the next priority shows on the pill at once, and is set PILL_MS after the
-  // last click. Until then the card doesn't move (the next click would land on another one), and
-  // P1 -> P3 is one override, not two.
-  clickPill(r) {
-    const was = this.pills.get(r.address);
-    was?.timer.cancel();
-    const pill = { p: nextPrio(was ? was.p : r.prio) };
-    pill.timer = this.cx.timer.after(PILL_MS, () =>
-      this.setPrios([r.address], pill.p).then(() => this.pills.get(r.address) === pill && this.pills.delete(r.address)));
-    this.pills.set(r.address, pill);
-  }
-
-  // Right-click on the pill: back to the model, and any click still waiting is dropped.
-  autoPill(r) {
-    this.pills.get(r.address)?.timer.cancel();
-    this.pills.delete(r.address);
-    this.setPrios([r.address], "auto");
   }
 
   // A click on a part of a tile that does something of its own: neither the press nor the click
@@ -1063,18 +1043,40 @@ export default class Feed extends View {
         : div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
   }
 
-  // The P pill: click for the next priority (set a moment after the last click), right-click for the
-  // model's. Unrated shows a quiet P-.
+  // The P pill: a click opens a menu of P1..P4 and the model's; right-click is the model's at once.
+  // Unrated shows a quiet P-. The menu closes on a pick, a press outside it or any Feed key.
   pill(o, r) {
-    const waiting = this.pills.get(r.address)?.p;
-    const p = waiting ?? r.prio;
-    return this.own(div(), `fd-prio-${r.address}`, r, () => this.clickPill(r))
+    const open = this.prioMenu === r.address;
+    const p = r.prio;
+    const trigger = this.own(div(), `fd-prio-${r.address}`, r, () => (this.prioMenu = open ? null : r.address), false)
       .flex_none().px(7).py(1).rounded(5).text_size(11.5).font_semibold().font_family(MONO)
-      .tooltip("click: next priority · right-click: the model's")
-      .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), this.autoPill(r), cx.notify()))
+      .tooltip("click: choose the priority · right-click: the model's")
+      .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.prioMenu = null), this.setPrios([r.address], "auto"), cx.notify()))
       .when(p != null, (el) => el.text_color(readable(prioColor(o.t, p), o.selected, o.fg)).bg(tint(prioColor(o.t, p), 0.16)))
       .when(p == null, (el) => el.text_color(o.dim).border(1).border_color(o.line))
-      .child(p == null ? "P-" : `P${p}${waiting == null && r.guess ? "?" : ""}`);
+      .child(p == null ? "P-" : `P${p}${r.guess ? "?" : ""}`);
+    const item = (value, label, color) => div().id(`fd-pm-${r.address}-${value}`).px(10).py(5).rounded(5).cursor_pointer()
+      .text_color(color).hover((el) => el.bg(o.hover)).when(value === p, (el) => el.font_bold())
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.prioMenu = null;
+        this.setPrios([r.address], value);
+        cx.notify();
+      })
+      .child(label);
+    const menu = v_flex().id(`fd-pmenu-${r.address}`).p(4).gap(1).min_w(200).rounded(8).border(1).border_color(o.line)
+      .bg(o.selected).text_size(12.5)
+      .on_mouse_down_out((_e, cx) => this.prioMenu === r.address && ((this.prioMenu = null), cx.notify()))
+      .children([...LEVELS.map(([n, name]) => item(n, `P${n}  ${name}`, readable(prioColor(o.t, n), o.selected, o.fg))),
+        item("auto", "auto · the model's", o.muted)]);
+    return Popup.new(`fd-pp-${r.address}`, trigger).anchor("top_right").when(open, (el) => el.content(menu));
+  }
+
+  // A button on line 1 of a card: a glyph in a thin frame, big enough to hit.
+  button(o, id, r, glyph, tip, onClick) {
+    return this.own(div(), id, r, onClick).flex_none().px(6).rounded(5).border(1).border_color(o.line)
+      .text_size(15).text_color(o.muted).hover((el) => el.border_color(o.muted).text_color(o.fg)).tooltip(tip).child(glyph);
   }
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
@@ -1132,10 +1134,11 @@ export default class Feed extends View {
             .flex_none().text_size(12).text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip("snooze again").child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           // herdr-decide on this session now.
-          .child(this.own(div(), `fd-decide-${r.address}`, r, () => this.decide([r])).flex_none().text_size(12)
-            .text_color(deciding.has(r.address) ? o.accent : o.dim).hover((el) => el.text_color(o.fg))
-            .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r)))
-            .tooltip("decide now (alt-i) · right-click: this session's rules").child(deciding.has(r.address) ? "…" : "⚡"))
+          // Snooze this one (the page; a snoozed card has its time instead), decide now.
+          .when(this.page && !isSnoozed(r, now), (el) => el.child(this.button(o, `fd-snooze-${r.address}`, r, "💤", "snooze (alt-p)", () => this.startSnooze([r]))))
+          .child(this.button(o, `fd-decide-${r.address}`, r, deciding.has(r.address) ? "…" : "⚡", "decide now (alt-i) · right-click: this session's rules", () => this.decide([r]))
+            .when(deciding.has(r.address), (el) => el.text_color(o.accent))
+            .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r))))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
           .child(this.pill(o, r)),
