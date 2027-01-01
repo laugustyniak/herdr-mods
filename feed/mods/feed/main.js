@@ -700,7 +700,7 @@ export default class Feed extends View {
     const moved = prev.ctx === undefined || got.status_ms !== prev.since || (key !== null && key !== prev.key);
     let screen = null;
     // Null when the read fails, so the context is asked for again next round.
-    const readScreen = async () => (screen ??= await hc(["read", a.address, "--lines", "30"]).then((r) => (r.code === 0 ? r.stdout : null)).catch(() => null));
+    const readScreen = async () => (screen ??= await hc(["read", a.address]).then((r) => (r.code === 0 ? r.stdout : null)).catch(() => null));
     const raw = moved && a.program?.agent ? await readScreen() : null;
     const ctx = raw !== null ? contextOf(raw) : moved && a.program?.agent ? prev.ctx : prev.ctx ?? null;
     // The transcript said nothing: Claude's status message, then the end of the screen.

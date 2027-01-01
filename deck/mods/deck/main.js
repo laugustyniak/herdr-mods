@@ -176,7 +176,7 @@ export default class Deck extends View {
       }
     }
     if (!text) [text, key] = [got.status?.msg ?? "", null];
-    if (!text) text = screenText((await hc(["read", a.address, "--lines", "30"]).catch(() => null))?.stdout);
+    if (!text) text = screenText((await hc(["read", a.address]).catch(() => null))?.stdout);
     if (cwd && !repos.has(`${machine ?? ""}|${cwd}`)) {
       const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 }).catch(() => null);
       if (r) repos.set(`${machine ?? ""}|${cwd}`, r.code === 0 ? repoOf(r.stdout, cwd) : repoOf("", cwd));
@@ -204,7 +204,7 @@ export default class Deck extends View {
   async checkDraft(r, fresh = false) {
     const s = said.get(r.address);
     if (!s || !["done", "idle"].includes(r.status) || (!fresh && Date.now() - (s.drafted ?? 0) < DRAFT_MS)) return s?.draft ?? null;
-    const out = await hc(["read", r.address, "--lines", "15"]).catch(() => null);
+    const out = await hc(["read", r.address]).catch(() => null);
     if (out?.code !== 0) return undefined;
     s.draft = draftOf(out.stdout);
     s.drafted = Date.now();
