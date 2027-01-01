@@ -113,7 +113,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
 - `alt-v` cycles the saved views; a view sets the filter text, sort and grouping,
   and its name leads the summary while all three still match. Built in: all
   (nothing filtered), decide (`st:blocked p:1,2`), cleanup (`st:idle,done
-  age:>1d`, oldest first), here (`s:. -working`). Prop `views`, an array of
+  age:>1d`, oldest first), here (`s:. -working`), snoozed (`st:snoozed`, page). Prop `views`, an array of
   `{name, filter, sort, group}`, replaces them; `sort` is `triage` (page),
   `prio`, `recent`, `oldest` or `status`; left out or unknown, sort and group
   are the mode's own.
@@ -140,7 +140,8 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   outline; the summary says "N marked", and how many of them the filter hides.
   Priority, done, snooze and close apply to the marked rows that are shown (none
   when all marks are hidden), with no marks to the selected one; priority, done
-  and snooze then clear the marks. A note stays on one row.
+  and snooze then clear the marks. A note stays on one row; a snooze box keeps the rows it was opened
+  for.
 - `alt-x` asks to close the marked sessions, else the selected one: the list
   gives way to their names, hosts, repos, spaces and status, with a warning line when
   any is working or needs you. Only Enter in the filter box or the Close button
@@ -177,18 +178,36 @@ Popup behaviour is unchanged.
   field, nothing more.
 - Starts flat, sorted "triage": needs you, then P1..P4 (unrated last), then
   newest reply (`order(rows, "triage")` in `model.js`). In every sort, rows with label `triage.done` = today or
-  `triage.snooze` after today (local day, `YYYY-MM-DD`) are hidden. Rows show
+  a `triage.snooze` still ahead (`YYYY-MM-DDTHH:MM`, local; a date alone, the older label, ends as its
+  day starts) are hidden, also when they need you (`visible`). Rows show
   the `triage.note` label and the `prio.reason`.
 - The page is a permanent block beside the terminals, so it never takes the
   keyboard by itself: not on open, not after a blur. A click on the filter box,
   a chip, or a ctrl/shift-click on a row gives it the keyboard; a plain click on a
   row opens the agent and leaves the keyboard there (the popup takes it and keeps
   it while open).
-- `alt-d` sets `triage.done=<today>`, `alt-p` `triage.snooze=<tomorrow>`,
-  `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
+- `alt-d` sets `triage.done=<today>`. `alt-n` turns the filter box into a note box (Enter writes `triage.note`,
   Esc cancels), `alt-r` re-ranks. Labels are written with `hc label <addr>`,
   so remote (`machine/...`) agents work. `tab` moves between the filter and
   the focus field.
+
+## Snooze (page)
+
+- `alt-p` turns the filter box into a snooze box for the marked rows, else the selected one, and the
+  chips into buttons: `1` 1h, `3` 3h, `e` 18:00 (after 18, tomorrow 9:00), `t` tomorrow 9:00, `w`
+  Monday 9:00, `m` a week. The box takes the same keys or any time `snoozeUntil` reads: a span (`2h`,
+  `45m`, `3d`, `1w`), a weekday (`pn`, `śr`, `fri`: the next one, 9:00), a clock time (`15:30`: today,
+  else tomorrow), a date (`2027-01-15`, 9:00). The summary shows when it would end; Enter or a button
+  snoozes, Esc cancels, one that reads as no time only says so.
+- Snoozing writes `triage.snooze=<YYYY-MM-DDTHH:MM>` and `triage.woke=`, and sets P4 by hand
+  (`setPrio(..., 4)`): put off, so not important now. Flow moves on as after `alt-d`.
+- The summary counts every snoozed session, `💤 N`. `st:snoozed` (typed, or the built-in view
+  `snoozed`) shows only them, each with `💤 <time>` (today's time, else `DD.MM HH:MM`) on line 1.
+- Waking: each poll looks for timed snoozes that are over (`wakeDue`; date-only ones end silently).
+  One notification names them; the labels become `triage.snooze=` and `triage.woke=<now>`, and the
+  priority goes back to the model (`setPrio(..., "auto")`, rated at once). Rows with `triage.woke`
+  are a group of their own, "⏰ wróciły", on top of any grouping (`pinWoken`), until the row is opened,
+  done or snoozed again. Closed app: they wake at the next poll after it opens.
 - Prop `rerank`: shell command (run with `zsh -lc`) that rates the sessions;
   default is the `herdr-prio` call of `prio.js`. One at a time from this mod;
   herdr-prio's own flock covers its timer.

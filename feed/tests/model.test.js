@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -258,7 +258,7 @@ test("groups by worktree, issue, topic", () => {
 test("viewsOf: built-ins, a prop replaces them, unknown sort and group fall back", () => {
   const sorts = ["prio", "oldest"], groupings = ["repo", "none"];
   const built = viewsOf(undefined, sorts, groupings, "repo");
-  assert.deepEqual(built.map((v) => v.name), ["all", "decide", "cleanup", "here"]);
+  assert.deepEqual(built.map((v) => v.name), ["all", "decide", "cleanup", "here", "snoozed"]);
   assert.deepEqual(built[0], { name: "all", filter: "", sort: "prio", group: "repo" });
   assert.equal(built[2].sort, "oldest");
   const own = viewsOf([{ name: "x", filter: "p:1", sort: "triage", group: "nope" }, {}], sorts, groupings, "none");
@@ -1011,4 +1011,80 @@ test("proofFrom: the message must belong to the working spell on now", () => {
   assert.equal(userSentSince(sent, proofFrom(at, at + 180000)), false);
   // No time from the host: from when it was opened.
   assert.equal(proofFrom(at, null), at);
+});
+
+// Snooze: a local time label, a picker's text, waking, the woken on top.
+const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
+
+test("stampISO and wakeAt: local minutes, a date alone is the start of its day", () => {
+  assert.equal(stampISO(at(2027, 1, 5, 9, 7)), "2027-01-05T09:07");
+  assert.equal(wakeAt("2027-01-05T09:07"), at(2027, 1, 5, 9, 7));
+  assert.equal(wakeAt("2027-01-05"), at(2027, 1, 5));
+  assert.equal(wakeAt(""), null);
+  assert.equal(wakeAt("soon"), null);
+});
+
+test("snoozeUntil: presets, spans, weekdays, a clock time, a date; anything else is null", () => {
+  const fri = at(2027, 1, 1, 10, 30); // a Friday
+  assert.equal(snoozeUntil("1", fri), at(2027, 1, 1, 11, 30));
+  assert.equal(snoozeUntil("3", fri), at(2027, 1, 1, 13, 30));
+  assert.equal(snoozeUntil("e", fri), at(2027, 1, 1, 18));
+  assert.equal(snoozeUntil("e", at(2027, 1, 1, 19)), at(2027, 1, 2, 9));
+  assert.equal(snoozeUntil("t", fri), at(2027, 1, 2, 9));
+  assert.equal(snoozeUntil("w", fri), at(2027, 1, 4, 9));
+  assert.equal(snoozeUntil("w", at(2027, 1, 4, 8)), at(2027, 1, 11, 9));
+  assert.equal(snoozeUntil("m", fri), at(2027, 1, 8, 10, 30));
+  assert.equal(snoozeUntil("2h", fri), at(2027, 1, 1, 12, 30));
+  assert.equal(snoozeUntil("45m", fri), at(2027, 1, 1, 11, 15));
+  assert.equal(snoozeUntil("3d", fri), at(2027, 1, 4, 10, 30));
+  assert.equal(snoozeUntil(" PN ", fri), at(2027, 1, 4, 9));
+  assert.equal(snoozeUntil("śr", fri), at(2027, 1, 6, 9));
+  assert.equal(snoozeUntil("pt", fri), at(2027, 1, 8, 9));
+  assert.equal(snoozeUntil("15:30", fri), at(2027, 1, 1, 15, 30));
+  assert.equal(snoozeUntil("9:00", fri), at(2027, 1, 2, 9));
+  assert.equal(snoozeUntil("2027-01-15", fri), at(2027, 1, 15, 9));
+  for (const bad of ["", "x", "0h", "25:00", "2026-12-01", "h"]) assert.equal(snoozeUntil(bad, fri), null, bad);
+});
+
+test("isSnoozed and wakeDue: a timed label wakes once due; a date-only one hides by day and never wakes", () => {
+  const now = at(2027, 1, 1, 12);
+  assert.equal(isSnoozed({ snooze: "2027-01-01T13:00" }, now), true);
+  assert.equal(isSnoozed({ snooze: "2027-01-01T11:00" }, now), false);
+  assert.equal(isSnoozed({ snooze: "2027-01-02" }, now), true);
+  assert.equal(isSnoozed({ snooze: "2027-01-01" }, now), false);
+  assert.equal(isSnoozed({}, now), false);
+  assert.equal(wakeDue({ snooze: "2027-01-01T11:00" }, now), true);
+  assert.equal(wakeDue({ snooze: "2027-01-01T13:00" }, now), false);
+  assert.equal(wakeDue({ snooze: "2026-12-20" }, now), false);
+  assert.equal(wakeDue({}, now), false);
+});
+
+test("live hides a timed snooze until its minute", () => {
+  const r = [{ address: "later", snooze: "2027-01-01T13:00" }, { address: "past", snooze: "2027-01-01T11:00" }];
+  assert.deepEqual(live(r, "2027-01-01", at(2027, 1, 1, 12)).map((x) => x.address), ["past"]);
+});
+
+test("visible: the page hides snoozed rows; st:snoozed shows only them", () => {
+  const now = at(2027, 1, 1, 12);
+  const rows = [{ address: "a" }, { address: "z", snooze: "2027-01-01T18:00" }, { address: "d", done: "2027-01-01" }];
+  assert.deepEqual(visible(rows, "", now).map((r) => r.address), ["a"]);
+  assert.deepEqual(visible(rows, "st:snoozed", now).map((r) => r.address), ["z"]);
+  assert.deepEqual(visible(rows, "st:sn", now).map((r) => r.address), ["z"]);
+  assert.equal(parseQuery("st:snoozed").snoozed, true);
+  assert.deepEqual(parseQuery("st:snoozed").status, []);
+});
+
+test("wakeText: the time today, else day.month and time", () => {
+  const now = at(2027, 1, 1, 12);
+  assert.equal(wakeText(at(2027, 1, 1, 18), now), "18:00");
+  assert.equal(wakeText(at(2027, 1, 4, 9, 5), now), "04.01 09:05");
+});
+
+test("pinWoken puts the woken rows in a group on top of any grouping", () => {
+  const rows = [{ address: "a", repo: "r", status: "idle" }, { address: "w", repo: "r", status: "idle", woke: "2027-01-01T12:00" }];
+  const flat = pinWoken(rows, "none");
+  assert.deepEqual(flat.map((g) => [g.repo, g.rows.map((r) => r.address)]), [[WOKEN, ["w"]], ["", ["a"]]]);
+  assert.deepEqual(pinWoken(rows, "repo").map((g) => g.repo), [WOKEN, "r"]);
+  assert.deepEqual(pinWoken([rows[0]], "none").map((g) => g.repo), [""]);
+  assert.equal(pinWoken(rows, "none", { folds: new Map([[`none:${WOKEN}`, true]]) })[0].folded, true);
 });

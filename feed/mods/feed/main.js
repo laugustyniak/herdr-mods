@@ -15,7 +15,8 @@
 // Prop mode "page" runs it as a block of a triage layout instead of a popup: never closed, Enter
 // switches to the focus layout (prop focusLayout, default "focus") and then focuses the agent,
 // rows are first ordered needs-you, P1..P4, newest reply ("triage"), and hide triage.done=today /
-// triage.snooze past today. alt-d done, alt-p snooze to tomorrow, alt-n note, alt-r re-rank (prop rerank, a
+// snoozed rows. alt-d done, alt-p snooze (a picker: for how long; the row gets P4 and, once back, a
+// pinned "wróciły" group and a new rating), alt-n note, alt-r re-rank (prop rerank, a
 // shell command, default herdr-prio). Prop focusFile adds a one-line focus field above the list:
 // Enter writes the file, then re-ranks; tab moves between it and the filter.
 //
@@ -26,7 +27,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, live, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -69,6 +70,8 @@ let current = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
+// Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
+const waking = new Set();
 // The topics command: one run at a time, and when it was last tried.
 let tagging = false;
 let tagTried = 0;
@@ -131,12 +134,13 @@ export default class Feed extends View {
     this.input.on("change", (_e, cx) => {
       this.cancelAsk();
       this.stopJump();
-      // Writing a note reuses the filter box: what is typed is the note, the filter waits.
+      // Writing a note (or a snooze) reuses the filter box: what is typed is the note, the filter waits.
+      if (this.snoozing) return cx.notify();
       if (this.noting) return;
       this.setFilter(this.input.value());
       cx.notify();
     });
-    this.input.on("submit", () => (this.asking ? this.confirmClose() : this.noting ? this.saveNote() : this.go(this.chosen())));
+    this.input.on("submit", () => (this.asking ? this.confirmClose() : this.snoozing ? this.saveSnooze(this.input.value()) : this.noting ? this.saveNote() : this.go(this.chosen())));
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
     // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
     // only a click on it does.
@@ -242,7 +246,7 @@ export default class Feed extends View {
   }
 
   nextView() {
-    if (this.noting) this.endNote();
+    if (this.noting || this.snoozing) this.endNote();
     this.view = (this.view + 1) % this.views.length;
     const v = this.views[this.view];
     this.input.set_value(v.filter);
@@ -260,7 +264,7 @@ export default class Feed extends View {
   }
 
   setBox(text) {
-    if (this.noting) this.endNote();
+    if (this.noting || this.snoozing) this.endNote();
     this.input.set_value(text);
     this.setFilter(text);
     this.cx.notify();
@@ -279,22 +283,13 @@ export default class Feed extends View {
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
-    else if (c === "close" && !this.noting) this.ask("ask", targets);
+    else if (c === "close" && !this.noting && !this.snoozing) this.ask("ask", targets);
     else if (c === "mark" && sel) this.toggleMark(sel.address);
     else if (c === "mark-all") for (const r of this.shown ?? []) this.marks.add(r.address);
     else if (c === "unmark") this.marks.clear();
     // A bulk change clears the marks, so the next key is about the selected row again.
-    else if ((c === "done" || c === "snooze") && this.page && targets.length) {
-      this.label(targets, `triage.${c}=${dayISO(Date.now(), c === "snooze" ? 1 : 0)}`);
-      this.marks.clear();
-      // In flow, settling the open session moves on too, at once: the key was just pressed.
-      const settled = targets.map((r) => r.address);
-      const from = this.follow?.address;
-      if (settled.includes(from) && !this.blocked(from, { settle: true })) {
-        this.follow = null;
-        this.jump(from, this.cx, settled);
-      }
-    }
+    else if (c === "done" && this.page && targets.length) this.settle(targets, `triage.done=${dayISO(Date.now())}`);
+    else if (c === "snooze" && this.page && targets.length) this.startSnooze(targets);
     else if (c === "flow" && this.page) {
       this.flow = !this.flow;
       if (!this.flow) this.follow = null;
@@ -319,6 +314,57 @@ export default class Feed extends View {
       setPrio(addrs, p).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
     }
     this.cx.notify();
+  }
+
+  // Done or snoozed: the labels (out of the "wróciły" group too), the marks go. In flow, settling the
+  // open session moves on too, at once: the key was just pressed.
+  settle(targets, ...kv) {
+    this.label(targets, ...kv, "triage.woke=");
+    this.marks.clear();
+    const settled = targets.map((r) => r.address);
+    const from = this.follow?.address;
+    if (settled.includes(from) && !this.blocked(from, { settle: true })) {
+      this.follow = null;
+      this.jump(from, this.cx, settled);
+    }
+  }
+
+  // The snooze picker takes the filter box, as a note does: for the rows it was started on.
+  startSnooze(targets) {
+    this.noting = null;
+    this.snoozing = targets.map((r) => r.address);
+    this.input.set_value("");
+    this.input.focus();
+  }
+
+  // Snoozed rows get P4 by hand: put off, so not important now. Waking hands them back to the model.
+  saveSnooze(text) {
+    const until = snoozeUntil(text, Date.now());
+    if (!until) return notify({ title: "Snooze", body: `Not a time: “${text.trim()}”`, level: "warning", timeout: 3000 });
+    const rows = this.rows().filter((r) => this.snoozing.includes(r.address));
+    this.endNote();
+    if (!rows.length) return;
+    this.settle(rows, `triage.snooze=${stampISO(until)}`);
+    const addrs = rows.map((r) => r.address);
+    setPrio(addrs, 4).catch(() => {}).then(() => pooled(addrs, (a) => this.refresh(a))).then(() => this.cx.notify());
+  }
+
+  // Snoozes that are over: one reminder, the rows go to the "wróciły" group and are rated again.
+  async wake() {
+    const now = Date.now();
+    const due = this.rows().filter((r) => wakeDue(r, now) && !waking.has(r.address));
+    if (!due.length) return;
+    for (const r of due) waking.add(r.address);
+    try {
+      notify({ title: "Wraca ze snooze", body: due.map((r) => r.name).join(", "), timeout: 10000 });
+      await this.label(due, "triage.snooze=", `triage.woke=${stampISO(now)}`);
+      const addrs = due.map((r) => r.address);
+      await setPrio(addrs, "auto").catch(() => {});
+      await pooled(addrs, (a) => this.refresh(a));
+      this.cx.notify();
+    } finally {
+      for (const r of due) waking.delete(r.address);
+    }
   }
 
   // Closing is only ever asked for here (closeStep in model.js): the list of what goes, then Enter
@@ -380,9 +426,9 @@ export default class Feed extends View {
   }
 
   // Writes a label of the page; a remote agent's too (hc takes the address).
-  async label(rows, kv) {
+  async label(rows, ...kv) {
     const failed = (await pooled(rows, async (r) => {
-      const x = await hc(["label", r.address, kv]).catch((e) => ({ code: 1, stderr: String(e) }));
+      const x = await hc(["label", r.address, ...kv]).catch((e) => ({ code: 1, stderr: String(e) }));
       await this.refresh(r.address);
       return x.code !== 0 && `${r.name}: ${x.stderr.trim().slice(-200)}`;
     })).filter(Boolean);
@@ -391,6 +437,7 @@ export default class Feed extends View {
   }
 
   startNote(r) {
+    this.snoozing = null;
     this.noting = r.address;
     this.input.set_value(r.note ?? "");
     this.cx.notify();
@@ -411,13 +458,14 @@ export default class Feed extends View {
   // The filter box gets its filter back.
   endNote() {
     this.noting = null;
+    this.snoozing = null;
     this.input.set_value(this.filter);
     this.cx.notify();
   }
 
   // Esc on the page: out of a note, else out of the focus field; it never closes.
   back() {
-    if (this.noting) this.endNote();
+    if (this.noting || this.snoozing) this.endNote();
     else if (this.keep === this.fin) this.input.focus();
     this.cx.notify();
   }
@@ -471,7 +519,7 @@ export default class Feed extends View {
     if (!this.flow || !follow || this.closed || this.pending) return;
     const f = focused();
     const live = agents().map((a) => ({ ...a, focused: holds(f, a.address) }));
-    const step = flowStep(follow, live, this.shown ?? [], { now: Date.now(), busy: Boolean(this.field || this.asking || this.noting) });
+    const step = flowStep(follow, live, this.shown ?? [], { now: Date.now(), busy: Boolean(this.field || this.asking || this.noting || this.snoozing) });
     if (step?.stop) {
       // Otherwise it stays the open session, for alt-d / alt-p.
       if (step.stop === "switched" || step.stop === "gone") this.follow = null;
@@ -528,7 +576,7 @@ export default class Feed extends View {
   // flowBlock on what is true now.
   blocked(from, more) {
     return flowBlock({
-      flow: this.flow, asking: Boolean(this.asking), noting: Boolean(this.noting), typing: Boolean(this.field),
+      flow: this.flow, asking: Boolean(this.asking), noting: Boolean(this.noting || this.snoozing), typing: Boolean(this.field),
       active: Boolean(appWindow()?.active), focused: focused(), from, status: agents().find((a) => a.address === from)?.status, ...more,
     });
   }
@@ -573,6 +621,8 @@ export default class Feed extends View {
     if (this.page) run("layout.switch", { name: props()?.focusLayout || "focus" });
     else this.dismiss();
     run("agent.focus", { terminal: r.address });
+    // Opened: it is no longer waiting in "wróciły".
+    if (r.woke) this.label([r], "triage.woke=");
   }
 
   // The repo of a folder on a machine: where its .git lives (a worktree's too), asked once.
@@ -608,6 +658,7 @@ export default class Feed extends View {
         reason: t?.labels?.["prio.reason"] ?? "",
         done: t?.labels?.["triage.done"] ?? "",
         snooze: t?.labels?.["triage.snooze"] ?? "",
+        woke: t?.labels?.["triage.woke"] ?? "",
         note: t?.labels?.["triage.note"] ?? "",
         ...adviceOf(t?.labels),
         since: s.since || t?.status_ms || 0,
@@ -623,6 +674,7 @@ export default class Feed extends View {
   // A round still running (a slow machine) is not started again.
   poll(cx) {
     if (!this.closed) this.tagTopics();
+    if (this.page && !this.closed) this.wake().catch(() => {});
     if (this.asking) {
       this.ask("expire");
       if (!this.asking) cx.notify();
@@ -724,12 +776,13 @@ export default class Feed extends View {
       reason: got.labels?.["prio.reason"] ?? "",
       done: got.labels?.["triage.done"] ?? "",
       snooze: got.labels?.["triage.snooze"] ?? "",
+      woke: got.labels?.["triage.woke"] ?? "",
       note: got.labels?.["triage.note"] ?? "",
       ...adviceOf(got.labels),
       ctx,
     };
     this.said.set(a.address, next);
-    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
+    return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human"].some((k) => next[k] !== prev[k]);
   }
 
   rows() {
@@ -758,6 +811,7 @@ export default class Feed extends View {
         reason: s.reason ?? "",
         done: s.done ?? "",
         snooze: s.snooze ?? "",
+        woke: s.woke ?? "",
         note: s.note ?? "",
         ctx: s.ctx ?? null,
         next: s.next ?? "",
@@ -808,6 +862,19 @@ export default class Feed extends View {
           .when(Boolean(branch), (el) => el.child(div().flex_none().font_family(MONO).text_color(hue("branch", branchLabel(r.branch, r.tree))).child(branch)))
           .child(div().min_w(0).truncate().text_color(hue("dir", r.cwd)).child(dir)),
       );
+  }
+
+  // The snooze picker's presets as buttons in place of the chips; a click snoozes at once. The box takes
+  // the same keys, or any time snoozeUntil reads, with Enter.
+  snoozeRow(o, now) {
+    const presets = [["1", "1h"], ["3", "3h"], ["e", "18:00"], ["t", "jutro 9:00"], ["w", "pn 9:00"], ["m", "+7d"]];
+    return h_flex().flex_none().flex_wrap().gap(4).mt(-8).items_center().children(presets.map(([key, label]) =>
+      h_flex().id(`fd-snooze-${key}`).flex_none().px(6).py(2).gap(5).items_center().rounded(5).text_size(11)
+        .border(1).border_color(o.line).text_color(o.fg).cursor_pointer().hover((el) => el.border_color(o.muted))
+        .tooltip(wakeText(snoozeUntil(key, now), now))
+        .on_click(() => this.saveSnooze(key))
+        .child(div().font_family(MONO).text_color(o.accent).child(key))
+        .child(div().child(label))));
   }
 
   // Filter chips, each in the colour of what it filters; text and border only, never filled. On: the
@@ -915,7 +982,7 @@ export default class Feed extends View {
         const marking = mods.control || mods.shift || mods.platform;
         // The second click of a double click lands on whatever moved under the cursor: never an open.
         if (!marking && e?.click_count > 1) return;
-        if (this.noting) this.endNote();
+        if (this.noting || this.snoozing) this.endNote();
         this.sel = r.address;
         cx.notify();
         // A plain click opens it, as Enter does; the keyboard goes to the agent and stays there.
@@ -934,6 +1001,7 @@ export default class Feed extends View {
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           .child(div().flex_1())
+          .when(isSnoozed(r, now), (el) => el.child(div().flex_none().text_size(12).text_color(o.muted).child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
           .child(div().flex_none().text_size(12).text_color(freshColor(r.since, now, o.ages)).child(ago(r.since, now)))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           .when(r.prio != null, (el) =>
@@ -979,15 +1047,16 @@ export default class Feed extends View {
     const here = focused()?.space;
     for (const a of this.marks) if (!all.some((r) => r.address === a)) this.marks.delete(a);
     const found = select(all, this.filter, { here, now });
-    const pool = this.page ? live(all, dayISO(now)) : all;
+    const pool = this.page ? visible(all, this.filter, now) : all;
     // The fixed chips, then the most used topics.
     const chipGroups = [...CHIP_GROUPS, topTopics(pool, TOPIC_CHIPS).map(([slug, name]) => [`tp:${slug}`, name])];
     const chips = chipGroups.flat();
     // A negated chip counts what it leaves.
     const counts = chipCounts(pool, this.filter,
       chips.map(([token]) => (token.startsWith("age:") ? ageToken(this.filter) ?? token : negate(token) && hasToken(this.filter, negate(token)) ? negate(token) : token)), { here, now });
-    const sorted = order(this.page ? live(found, dayISO(now)) : found, this.by);
-    this.sections = sections(sorted, this.group, { folds, filtered: Boolean(this.filter.trim()), selected: this.sel });
+    const sorted = order(this.page ? visible(found, this.filter, now) : found, this.by);
+    const cut = { folds, filtered: Boolean(this.filter.trim()), selected: this.sel };
+    this.sections = this.page ? pinWoken(sorted, this.group, cut) : sections(sorted, this.group, cut);
     const list = listItems(this.sections);
     // Folded rows are not shown: no key moves to, marks or closes them.
     this.shown = list.flatMap((x) => (x.row ? [x.row] : []));
@@ -1035,6 +1104,7 @@ export default class Feed extends View {
       q.noTier.length && `-t:${q.noTier.join(",")}`,
       q.topics.length && `tp:${q.topics.join(",")}`,
       q.noTopics.length && `-tp:${q.noTopics.join(",")}`,
+      q.snoozed && "st:snoozed",
       q.decide.length && `decide:${q.decide.join(",")}`,
       q.noDecide.length && `-decide:${q.noDecide.join(",")}`,
       q.age && [...this.filter.matchAll(/age:>\S+/gi)].pop()?.[0],
@@ -1042,11 +1112,15 @@ export default class Feed extends View {
     ].filter(Boolean).join(" ");
     const hidden = [...this.marks].filter((a) => !this.shown.some((r) => r.address === a)).length;
     const marked = this.marks.size && `${this.marks.size} marked${hidden ? ` (${hidden} not shown)` : ""}`;
-    const summary = this.noting
+    const snoozed = this.page ? all.filter((r) => isSnoozed(r, now)).length : 0;
+    const until = this.snoozing && snoozeUntil(this.input.value(), now);
+    const summary = this.snoozing
+      ? `snooze ${this.snoozing.length === 1 ? this.rows().find((r) => r.address === this.snoozing[0])?.name ?? "?" : `${this.snoozing.length} sessions`} · ${until ? `→ ${wakeText(until, now)} · ⏎ ok` : "2h, 3d, pn, 15:30, 2027-01-15"} · esc cancel`
+      : this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
@@ -1080,7 +1154,7 @@ export default class Feed extends View {
           .on_click(() => (this.cancelAsk(), this.input.focus()))
           .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
       )
-      .child(this.chipRow(o, chipGroups, chips, counts))
+      .child(this.snoozing ? this.snoozeRow(o, now) : this.chipRow(o, chipGroups, chips, counts))
       .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
       .when(Boolean(this.fin), (el) =>
         el.child(

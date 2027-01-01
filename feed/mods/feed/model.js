@@ -305,9 +305,64 @@ export function dayISO(ms, plus = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// What the page shows: not done today, not snoozed past today.
-export function live(rows, today) {
-  return rows.filter((r) => r.done !== today && !(r.snooze && r.snooze > today));
+// A local time as the triage.snooze label keeps it: YYYY-MM-DDTHH:MM, comparable as a string.
+export function stampISO(ms) {
+  const d = new Date(ms);
+  return `${dayISO(ms)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// The moment a snooze label ends, in ms, or null. A date alone (the older label) ends as its day starts.
+export function wakeAt(label) {
+  const [, y, mo, d, h = 0, mi = 0] = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?$/.exec(String(label ?? "")) ?? [];
+  return y ? new Date(y, mo - 1, d, h, mi).getTime() : null;
+}
+
+export const isSnoozed = (r, now) => (wakeAt(r.snooze) ?? -Infinity) > now;
+
+// A timed snooze that is over: the row comes back, once (waking clears the label). A date-only
+// one is from before the picker and just ends, without a reminder.
+export const wakeDue = (r, now) => String(r.snooze ?? "").includes("T") && !isSnoozed(r, now);
+
+// What the snooze picker takes, lowercase: 1 / 3 (hours), e (18:00, after it tomorrow 9:00),
+// t (tomorrow 9:00), w (Monday 9:00), m (a week), a span (2h, 45m, 3d, 1w), a weekday (pn, śr, fri:
+// the next one, 9:00), a clock time (today, else tomorrow) or a date (9:00). The moment, or null.
+const WEEKDAYS = { nd: 0, nie: 0, ndz: 0, sun: 0, pn: 1, pon: 1, mon: 1, wt: 2, wto: 2, tue: 2, sr: 3, "śr": 3, wed: 3,
+  cz: 4, czw: 4, thu: 4, pt: 5, pia: 5, "pią": 5, fri: 5, sb: 6, so: 6, sob: 6, sat: 6 };
+export function snoozeUntil(text, now) {
+  const w = String(text ?? "").trim().toLowerCase();
+  const day = (plus, h = 9, mi = 0) => {
+    const d = new Date(now);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plus, h, mi).getTime();
+  };
+  const weekday = (n) => day(((n - new Date(now).getDay() + 6) % 7) + 1);
+  const [, n, unit = "h"] = /^(\d+)\s*([mhdw])?$/.exec(w) ?? [];
+  if (n) return Number(n) > 0 ? now + n * UNIT[unit] : null;
+  if (w === "e") return day(0, 18) > now ? day(0, 18) : day(1);
+  if (w === "t") return day(1);
+  if (w === "w") return weekday(1);
+  if (w === "m") return now + UNIT.w;
+  if (w in WEEKDAYS) return weekday(WEEKDAYS[w]);
+  const [, h, mi] = /^(\d{1,2}):(\d\d)$/.exec(w) ?? [];
+  if (h) return h < 24 && mi < 60 ? (day(0, +h, +mi) > now ? day(0, +h, +mi) : day(1, +h, +mi)) : null;
+  const date = /^\d{4}-\d\d-\d\d$/.test(w) ? wakeAt(w) + 9 * UNIT.h : null;
+  return date > now ? date : null;
+}
+
+// When a snoozed row comes back, short: the time today, else day.month and time.
+export function wakeText(ms, now) {
+  const [day, time] = stampISO(ms).split("T");
+  return day === dayISO(now) ? time : `${day.slice(8)}.${day.slice(5, 7)} ${time}`;
+}
+
+// What the page shows: not done today, not snoozed (a date-only snooze: past today). now defaults to
+// the start of today, which a date-only label compares with as before.
+export function live(rows, today, now = wakeAt(today)) {
+  return rows.filter((r) => r.done !== today && !isSnoozed(r, now));
+}
+
+// The page's rows: the live ones, or with st:snoozed only the snoozed ones.
+export function visible(rows, filter, now) {
+  return parseQuery(filter).snoozed ? rows.filter((r) => isSnoozed(r, now)) : live(rows, dayISO(now), now);
 }
 
 // The page's order: needs you, then P1..P4 (unrated last), then newest reply.
@@ -400,6 +455,17 @@ export function sections(rows, by, { folds = new Map(), filtered = false, select
   const rest = rows.filter((r) => r.status !== "working");
   const shut = folded("working");
   return [{ repo: "working", rows: working, folded: shut, kept: kept(working) }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
+}
+
+// Rows back from a snooze (label triage.woke) as a group of their own on top of any grouping, until
+// opened or settled. Folds by hand like any group.
+export const WOKEN = "⏰ wróciły";
+export function pinWoken(rows, by, opts = {}) {
+  const woken = rows.filter((r) => r.woke);
+  const list = sections(rows.filter((r) => !r.woke), by, opts);
+  if (!woken.length) return list;
+  const folded = opts.folds?.get(`${by}:${WOKEN}`) ?? false;
+  return [{ repo: WOKEN, rows: woken, folded, kept: woken.filter((r) => r.address === opts.selected) }, ...list.filter((g) => g.rows.length)];
 }
 
 // The fold key: opens every folded group, else folds the chosen row's (flat list: the working one).
@@ -502,6 +568,7 @@ const VIEWS = [
   { name: "decide", filter: "st:blocked p:1,2" },
   { name: "cleanup", filter: "st:idle,done age:>1d", sort: "oldest" },
   { name: "here", filter: "s:. -working" },
+  { name: "snoozed", filter: "st:snoozed" },
 ];
 
 // The views with every field filled: no sort or group, or one not known here, is the mode's own.
@@ -644,7 +711,11 @@ export function parseQuery(filter) {
     else if (key === "decide") (no ? q.noDecide : q.decide).push(...values.filter((v) => v === "auto" || v === "human"));
     // A status is negated as -done; -st: and -age: mean nothing.
     else if (no) continue;
-    else if (key === "st") q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
+    else if (key === "st") {
+      q.status.push(...STATUSES.filter((s) => values.some((v) => s.startsWith(v))));
+      // st:snoozed (from st:sn): the page's snoozed rows, which it otherwise hides.
+      if (values.some((v) => v.length > 1 && "snoozed".startsWith(v))) q.snoozed = true;
+    }
     else if (key === "age") {
       const [, n, unit] = /^>(\d+)([mhdw])$/.exec(value) ?? [];
       if (n) q.age = n * UNIT[unit];
