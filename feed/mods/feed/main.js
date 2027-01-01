@@ -76,6 +76,8 @@ let loop = null;
 let reranking = false;
 // A herdr-decide run started here: one at a time, and the rows it is deciding.
 const deciding = new Set();
+// Sessions whose answer is being started: a double click comes before its label does.
+const starting = new Set();
 // Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
 const waking = new Set();
 // "address|snooze label" already announced as back.
@@ -564,8 +566,10 @@ export default class Feed extends View {
   // focus at once (later, it would catch keys meant for another one). It runs on its own and says how far
   // it is in a label: opening the session closes the popup or swaps the page, and ends what they await.
   async answer(r) {
-    if (r.answer?.running) return;
+    if (r.answer?.running || starting.has(r.address)) return;
+    starting.add(r.address);
     const started = await exec("zsh", ["-lc", ANSWER, "herdr-decide", r.address], { timeout: 15000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+    starting.delete(r.address);
     if (started.code !== 0) return notify({ title: "Decide failed", body: started.stderr.trim().slice(-300), level: "error" });
     this.go(r);
   }
