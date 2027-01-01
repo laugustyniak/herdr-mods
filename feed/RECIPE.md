@@ -1,10 +1,13 @@
-# Feed
+# Smart Flow (id `feed`)
 
 A quiet popup listing every agent session, to pick the one to work on next.
 
 This file is the brief: enough to build Feed from an empty folder. The files
 next to it are one build of it. If they don't work on your Herdr, or you want
 it different, build it again from here.
+
+On screen it is called Smart Flow and one session in it is a step (pl: krok). The id stays `feed`, in
+keys, layouts, commands and saved state; this file says Feed and card for short.
 
 ## What you see
 
@@ -15,7 +18,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   between groups. The age chip goes >1h, >1d, >7d, off on repeated clicks.
   Priorities, tiers and statuses add up (`p:1,2`, `t:1,2`, `st:done,idle`). Each is coloured as what it filters is on the cards (`chipHue`),
   text and 1 px border only: on, the hue on both; off, muted with a dot of the
-  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
+  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M steps", how many need you, the
   sort, the grouping and the active filters.
 - One card per agent, so it shows where one ends and the next starts: an opaque
   surface a step from the panel towards the text colour (4.5%, hover 7%), radius
@@ -257,10 +260,10 @@ Popup behaviour is unchanged.
   argument to `sh`, never inside the script) and then re-ranks. Without it, no
   field.
 
-## Flow (page)
+## Auto-next (page)
 
 After you answer a session in the main window, Feed opens the next one by itself, so a pass
-through the sessions needs no clicks. `alt-f` toggles it (summary shows `flow`), off by default,
+through the sessions needs no clicks. `alt-f` toggles it (summary shows `auto-next`; `flow` in the code and below), off by default,
 remembered in localStorage like density.
 
 - Feed follows only a session it opened (click or Enter) while flow is on, with the status it had.

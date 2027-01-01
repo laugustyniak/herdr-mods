@@ -1,3 +1,4 @@
+// Smart Flow on screen, its cards "steps"; the id stays feed (keys, layouts and saved state use it).
 // A quiet list of every agent, to pick which one to work on next: what it last
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
@@ -1326,9 +1327,9 @@ export default class Feed extends View {
       ? `snooze ${this.snoozing.length === 1 ? this.rows().find((r) => r.address === this.snoozing[0])?.name ?? "?" : `${this.snoozing.length} sessions`} · ${until ? `→ ${wakeText(until, now)} · ⏎ ok` : "2h, 3d, pn, 15:30, 2027-01-15"} · esc cancel`
       : this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.hopText, this.flow && "auto-next", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length} steps`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   alt-↑↓ open prev/next   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   alt-↑↓ prev/next step   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f auto-next   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
