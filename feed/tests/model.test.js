@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, nextPrio } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -816,8 +816,8 @@ test("adviceOf: line breaks and runs of space in a label become one space", () =
 });
 
 test("adviceOf: labels as flat strings; only a, b or c is a pick", () => {
-  assert.deepEqual(adviceOf(labels), { next: "Say a or b.", pick: "b", persona: "founder", why: "cheapest", human: "0" });
-  assert.deepEqual(adviceOf(undefined), { next: "", pick: "", persona: "", why: "", human: "" });
+  assert.deepEqual(adviceOf(labels), { next: "Say a or b.", pick: "b", persona: "founder", why: "cheapest", human: "0", src: "" });
+  assert.deepEqual(adviceOf(undefined), { next: "", pick: "", persona: "", why: "", human: "", src: "" });
   for (const bad of ["none", "d", "ab"]) assert.equal(adviceOf({ "decide.pick": bad }).pick, "", bad);
 });
 
@@ -1092,6 +1092,7 @@ test("pinWoken puts the woken rows in a group on top of any grouping", () => {
   assert.equal(pinWoken(rows, "none", { folds: new Map([[`none:${WOKEN}`, true]]) })[0].folded, true);
 });
 
-test("nextPrio: P1 → P2 → P3 → P4 → P1; unrated starts at P1", () => {
-  assert.deepEqual([1, 2, 3, 4, null, undefined].map(nextPrio), [2, 3, 4, 1, 1, 1]);
+test("adviceOf carries the persona's file (decide.src)", () => {
+  assert.equal(adviceOf({ "decide.src": " ~/.config/herdr/personas/coder.md " }).src, "~/.config/herdr/personas/coder.md");
+  assert.equal(adviceOf({}).src, "");
 });

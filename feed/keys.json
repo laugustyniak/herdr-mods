@@ -23,6 +23,7 @@
     "alt-0": "feed.prio-auto",
     "alt-d": "feed.done",
     "alt-p": "feed.snooze",
+    "alt-i": "feed.decide",
     "alt-n": "feed.note",
     "alt-r": "feed.rerank"
   }

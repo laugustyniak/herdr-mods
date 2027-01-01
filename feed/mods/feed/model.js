@@ -305,9 +305,6 @@ export function dayISO(ms, plus = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// The priority a click on the P pill sets by hand: the next one, P4 back to P1; unrated starts at P1.
-export const nextPrio = (p) => (p >= 1 && p < 4 ? p + 1 : 1);
-
 // A local time as the triage.snooze label keeps it: YYYY-MM-DDTHH:MM, comparable as a string.
 export function stampISO(ms) {
   const d = new Date(ms);
@@ -398,6 +395,8 @@ export function adviceOf(labels) {
     persona: at("decide.persona"),
     why: at("decide.reason"),
     human: at("decide.human"),
+    // The persona's file the pick followed (herdr-decide), ~ for home.
+    src: at("decide.src"),
   };
 }
 
