@@ -1,10 +1,13 @@
-# Feed
+# Smart Flow (id `feed`)
 
 A quiet popup listing every agent session, to pick the one to work on next.
 
 This file is the brief: enough to build Feed from an empty folder. The files
 next to it are one build of it. If they don't work on your Herdr, or you want
 it different, build it again from here.
+
+On screen it is called Smart Flow and one session in it is a step (pl: krok). The id stays `feed`, in
+keys, layouts, commands and saved state; this file says Feed and card for short.
 
 ## What you see
 
@@ -15,7 +18,7 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   between groups. The age chip goes >1h, >1d, >7d, off on repeated clicks.
   Priorities, tiers and statuses add up (`p:1,2`, `t:1,2`, `st:done,idle`). Each is coloured as what it filters is on the cards (`chipHue`),
   text and 1 px border only: on, the hue on both; off, muted with a dot of the
-  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M", how many need you, the
+  hue; one that would show nothing is dimmed and not clickable. Under them a one-line summary: "N of M steps", how many need you, the
   sort, the grouping and the active filters.
 - One card per agent, so it shows where one ends and the next starts: an opaque
   surface a step from the panel towards the text colour (4.5%, hover 7%), radius
@@ -63,10 +66,17 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   when there is a pick (`a`, `b` or `c`) or `decide.human=1`; without the labels
   nothing changes. A click on a letter selects the card and lights the letter (a
   second click takes it back); it does not open the session and sends nothing.
-  Next step, not built: send the chosen letter to the session.
-- Decide on demand: a `⚡` on line 1 of every card, and `alt-i` for the marked rows (else the selected
-  one), run `herdr-decide --force <addresses>` (`zsh -lc`, one run at a time; `…` on its cards while
-  it runs), then read those rows again. It only writes the labels above.
+- Decide now: a `⚡` on line 1 of every card, and `alt-i` on one row, answer the session:
+  `herdr-decide --answer <address>` (`zsh -lc`) writes the text to type and sends it with Enter, and the
+  session gets the focus at once (as Enter does). It is started with `nohup`, on its own: opening a
+  session closes the popup or swaps the page's layout, and whatever a closed view awaits never
+  returns. It says how far it is in the label `decide.answer` (`<phase> <unix seconds> <text>`); in
+  place of the suggestion the card says `⚡ writing the answer…`, `sending: …`, `sent: …` (half a
+  minute) or `not sent: <why>` (ten minutes, or until the session's state changes): text colour only,
+  accent while it runs (`answerOf`). herdr-decide decides what is never sent: to a session that works,
+  is blocked, has unsent text or a new reply, and what only the person may approve.
+- `alt-i` on several marked rows runs `herdr-decide --force <addresses>` (one run at a time; `…` on
+  its cards while it runs), then reads those rows again. It only writes the labels above.
 - Where the suggestion's rules are: herdr-decide labels `decide.src` (the persona file, `~` for home).
   The `<persona>: <reason>` text then opens that file in `$EDITOR` (`tab.new` with `argv`, `~/`
   expanded in the shell; the popup closes first, the page leaves the keyboard to the editor) and its
@@ -91,6 +101,13 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   switching sessions in the main view moves Feed too (only on a change: the arrows stay free). That
   card is marked so it can't be missed: a 3 px accent border (`cardBorder` `open`, over the choice and
   marks), a surface tinted towards the accent, a filled `◉ FOCUS` badge and its `#N` in the accent.
+- `alt-down` / `alt-up` (global, so from a terminal too) open the card below / above the
+  open session, in the list as drawn; nothing at the ends (`neighbour`). Passing a card leaves its
+  snooze and `triage.woke` labels alone, unlike a click or Enter. Ignored while a note or a snooze is
+  typed; in the popup they only move the choice. The app sends mod commands to shown copies only:
+  with Feed behind another panel tab they do nothing.
+  Folded rows are passed over, so a session that started working can't be gone back to this way.
+  They take over the app's `agent.next` / `agent.prev`, which move to `alt-shift-down` / `alt-shift-up`.
 - A click on a heading folds or unfolds its group; `alt-z` unfolds everything,
   else folds the chosen row's group. In the flat list and by status the working
   sessions start folded as one line, "WORKING N" (`sections`); under a filter
@@ -244,10 +261,10 @@ Popup behaviour is unchanged.
   argument to `sh`, never inside the script) and then re-ranks. Without it, no
   field.
 
-## Flow (page)
+## Auto-next (page)
 
 After you answer a session in the main window, Feed opens the next one by itself, so a pass
-through the sessions needs no clicks. `alt-f` toggles it (summary shows `flow`), off by default,
+through the sessions needs no clicks. `alt-f` toggles it (summary shows `auto-next`; `flow` in the code and below), off by default,
 remembered in localStorage like density.
 
 - Feed follows only a session it opened (click or Enter) while flow is on, with the status it had.
@@ -276,8 +293,8 @@ remembered in localStorage like density.
   Feed again.
 - `focused()` can't see a mod's field: it keeps naming the terminal underneath. Feed knows its own
   fields, not other mods': a jump can still take the keyboard from another panel's text box.
-- No key to go back: a terminal has the keyboard by then, and `mod:feed` keys don't reach Feed.
-  Click the previous tile instead.
+- To go back after a jump, click the card: `alt-up` opens the card above, which need not be the
+  one you came from.
 - `flowStep`, `flowBlock`, `flowNext`, `userSentSince`, `inputDraft` and `holds` in model.js are the
   pure parts, with tests.
 
@@ -300,6 +317,6 @@ the tail from the end; take the last `type: "assistant"` entry with a
   group, tokens, filter; tests in `../../tests/model.test.js`, run `node --test`).
 - `prio.js`: copy of my-agents' (`prioOf`, `prioColor`, `setPrio`), except that
   `setPrio` reports manual overrides to herdr-prio one at a time.
-- `keys.json`: `ctrl-alt-f` opens it; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
+- `keys.json`: `ctrl-alt-f` opens it, `alt-down` / `alt-up` open the next / previous card; `mod:feed` has tab, ctrl-s, alt-g, alt-s, alt-w, alt-v, alt-c, alt-z, alt-m, alt-a, alt-u, alt-x, alt-i, alt-0..4 and the page's alt-d, alt-p, alt-n, alt-r. Esc is not
   bound: the app closes a popup itself, and a bound Esc sent while the popup is closed
   would be delivered to the next one. Pick another opener if yours is taken.

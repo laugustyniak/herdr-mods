@@ -1,3 +1,4 @@
+// Smart Flow on screen, its cards "steps"; the id stays feed (keys, layouts and saved state use it).
 // A quiet list of every agent, to pick which one to work on next: what it last
 // said (the last few sentences), its repo and branch, how long ago it replied,
 // its status and priority. Type to filter, ↑/↓ and Enter to go to the agent,
@@ -27,7 +28,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, neighbour, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, answerOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -69,11 +70,15 @@ const reads = new Map();
 // One command loop for the module, not one per view: a loop cancelled with its view leaves its
 // nextCommand() waiter behind in the host, and the next command goes to that dead waiter.
 let current = null;
+// The page view, which gets the keys back when the popup over it closes.
+let pageView = null;
 let loop = null;
 // A re-rank started here, so a second one isn't started while it runs (herdr-prio's own flock covers the timer).
 let reranking = false;
 // A herdr-decide run started here: one at a time, and the rows it is deciding.
 const deciding = new Set();
+// Sessions whose answer is being started: a double click comes before its label does.
+const starting = new Set();
 // Rows whose snooze is ending right now, so two rounds (or two pages) don't wake one twice.
 const waking = new Set();
 // "address|snooze label" already announced as back.
@@ -115,6 +120,8 @@ const EDIT_RULES = 'case "$2" in "~/"*) t="$HOME/${2#"~/"}";; *) t="$2";; esac; 
 // The persona files herdr-decide reads on this machine, whatever machine the session runs on.
 const PERSONAS = "~/.config/herdr/personas/";
 const DECIDE = '"$HOME/.local/bin/herdr-decide"';
+// $1 = a session. The label first, so its card shows it before the script is up.
+const ANSWER = `hc label "$1" "decide.answer=writing $(date +%s)" >/dev/null && { nohup ${DECIDE} --answer "$1" >/dev/null 2>&1 </dev/null & }`;
 
 // The agent session focused in the window: the pane's shown or own terminal, else the chosen agent
 // (a pane may hold a shell while an agent is chosen), whichever is an agent's. Null when none is.
@@ -223,6 +230,7 @@ export default class Feed extends View {
     this.cx = cx;
     this.opened = Date.now();
     current = this;
+    if (this.page) pageView = this;
     if (!loop || loop.is_done()) {
       loop = cx.spawn(async () => {
         for (;;) {
@@ -307,6 +315,7 @@ export default class Feed extends View {
     if (c === "escape") this.page ? this.back() : this.dismiss("command");
     else if (c === "group" && this.page) this.fin && (this.keep = this.keep === this.fin ? this.input : this.fin).focus();
     else if (c === "group" || c === "cycle-group") this.setGroup(next(GROUPS, this.group));
+    else if (c === "next" || c === "prev") this.walk(c === "next" ? 1 : -1);
     else if (c === "view") this.nextView();
     else if (c === "here") this.chip("s:.");
     else if (c === "working") this.chip("-working");
@@ -324,7 +333,7 @@ export default class Feed extends View {
     }
     else if (c === "note" && this.page && sel) this.startNote(sel);
     else if (c === "rerank" && this.page) this.rerank();
-    else if (c === "decide" && targets.length) this.decide(targets);
+    else if (c === "decide" && targets.length) (targets.length === 1 ? this.answer(targets[0]) : this.decide(targets));
     else if (c === "sort") this.by = next(this.sorts, this.by);
     else if (c === "fold") {
       folds = foldKey(folds, this.sections ?? [], this.group, sel);
@@ -554,6 +563,18 @@ export default class Feed extends View {
     if (current && !current.closed) current.poll(current.cx);
   }
 
+  // "Decide now": herdr-decide --answer writes what to answer and sends it to the session, which gets the
+  // focus at once (later, it would catch keys meant for another one). It runs on its own and says how far
+  // it is in a label: opening the session closes the popup or swaps the page, and ends what they await.
+  async answer(r) {
+    if (r.answer?.running || starting.has(r.address)) return;
+    starting.add(r.address);
+    const started = await exec("zsh", ["-lc", ANSWER, "herdr-decide", r.address], { timeout: 15000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+    starting.delete(r.address);
+    if (started.code !== 0) return notify({ title: "Decide failed", body: started.stderr.trim().slice(-300), level: "error" });
+    this.go(r);
+  }
+
   // herdr-decide on these rows now (--force: also the unchanged ones), then they are read again.
   async decide(rows) {
     if (deciding.size) return notify({ title: "Decide", body: "Already running", level: "warning", timeout: 3000 });
@@ -600,8 +621,20 @@ export default class Feed extends View {
   // Moves the choice by d rows from where it is now.
   step(d) {
     this.stopJump();
-    const n = this.shown.length;
-    if (n) this.sel = this.shown[Math.max(0, Math.min(n - 1, this.at + d))].address;
+    const r = neighbour(this.shown ?? [], this.sel, this.at, d);
+    if (r) this.sel = r.address;
+  }
+
+  // The neighbour of the open session, opened: global keys, so they work from a terminal too. The
+  // popup only moves the choice. Not while a note or a snooze is typed: the jump takes the keyboard.
+  walk(d) {
+    if (this.noting || this.snoozing) return;
+    if (!this.page) return this.step(d);
+    // The window's focus is looked at once a second: take in a change since.
+    this.followFocus(this.cx);
+    const from = this.sel;
+    this.step(d);
+    if (this.sel !== from) this.go(this.chosen(), { passing: true });
   }
 
   // The app closes the copy: the same cleanup, whichever way it was closed.
@@ -708,7 +741,8 @@ export default class Feed extends View {
     this.closed = true;
     this.stopJump();
     this.hopTimer?.cancel();
-    if (current === this) current = null;
+    if (pageView === this) pageView = null;
+    if (current === this) current = pageView;
     for (const t of this.tasks) t.cancel();
     this.flash?.cancel();
   }
@@ -719,7 +753,8 @@ export default class Feed extends View {
     closeOverlay(props().overlay);
   }
 
-  go(r) {
+  // passing: on the way to another card, so its snooze and "wróciły" labels stay.
+  go(r, { passing = false } = {}) {
     if (!r) return;
     this.stopJump();
     // Followed for flow: what it waited on when opened, so its turn to working reads as a reply.
@@ -728,6 +763,7 @@ export default class Feed extends View {
     if (this.page) run("layout.switch", { name: props()?.focusLayout || "focus" });
     else this.dismiss();
     run("agent.focus", { terminal: r.address });
+    if (passing) return;
     // Opened: it is no longer waiting in "wróciły"; one opened from the snoozed list is back now.
     if (isSnoozed(r, Date.now())) this.unsnooze([r], "");
     else if (r.woke) this.label([r], "triage.woke=");
@@ -899,10 +935,12 @@ export default class Feed extends View {
   }
 
   rows() {
+    const labels = new Map(terminals().map((t) => [t.address, t.labels]));
     return agents().map((a) => {
       const s = this.said.get(a.address) ?? {};
       return {
         address: a.address,
+        answer: answerOf(labels.get(a.address)?.["decide.answer"], s.since, Date.now()),
         status: a.status,
         space: a.space_name,
         spaceId: a.space,
@@ -1110,6 +1148,7 @@ export default class Feed extends View {
     const on = r === sel;
     const focus = r.address === open;
     const marked = this.marks.has(r.address);
+    const answering = deciding.has(r.address) || r.answer?.running;
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
     // The open session's card is tinted towards the accent as well, so it stands out from the choice.
     const surface = focus ? mix(o.selected, o.t.accent, 0.14) : on ? o.selected : o.card;
@@ -1168,8 +1207,8 @@ export default class Feed extends View {
           // herdr-decide on this session now.
           // Snooze this one (the page; a snoozed card has its time instead), decide now.
           .when(this.page && !isSnoozed(r, now), (el) => el.child(this.button(o, `fd-snooze-${r.address}`, r, "💤", "snooze (alt-p)", () => this.startSnooze([r]))))
-          .child(this.button(o, `fd-decide-${r.address}`, r, deciding.has(r.address) ? "…" : "⚡", "decide now (alt-i) · right-click: this session's rules", () => this.decide([r]))
-            .when(deciding.has(r.address), (el) => el.text_color(o.accent))
+          .child(this.button(o, `fd-decide-${r.address}`, r, answering ? "…" : "⚡", "decide now: write the answer and send it (alt-i) · right-click: this session's rules", () => this.answer(r))
+            .when(answering, (el) => el.text_color(o.accent))
             .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r))))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
@@ -1188,6 +1227,7 @@ export default class Feed extends View {
       .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
         .h(19.5 * nextLines(parts.next, parts.wrap, perLine)).overflow_hidden().text_color(o.fg)
         .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
+      .when(Boolean(parts.answer), (el) => el.child(div().pl(17).h(20).truncate().text_size(12.5).text_color(answering ? o.accent : o.fg).child(parts.answer.line)))
       .when(Boolean(parts.suggest), (el) => el.child(this.suggestion(o, r, parts.suggest)))
       .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
         .when(!report, (el) => el.italic()).child(report || "…")))
@@ -1292,9 +1332,9 @@ export default class Feed extends View {
       ? `snooze ${this.snoozing.length === 1 ? this.rows().find((r) => r.address === this.snoozing[0])?.name ?? "?" : `${this.snoozing.length} sessions`} · ${until ? `→ ${wakeText(until, now)} · ⏎ ok` : "2h, 3d, pn, 15:30, 2027-01-15"} · esc cancel`
       : this.noting
       ? `note for ${this.noted()?.name ?? "?"} · ⏎ save · esc cancel`
-      : [this.hopText, this.flow && "flow", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length}`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
+      : [this.hopText, this.flow && "auto-next", this.inView(this.views[this.view]) && `view ${this.views[this.view].name}`, `${sorted.length} of ${all.length} steps`, marked, need && `${need} need you`, snoozed && `💤 ${snoozed}`, `sort ${SORT_NAME[this.by]}`, this.group !== "none" && `by ${this.group}`, active].filter(Boolean).join(" · ");
     const hints = this.page
-      ? `↑↓ move   ⏎ open   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f flow   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
+      ? `↑↓ move   ⏎ open   alt-↑↓ prev/next step   ^s sort   alt-g group   alt-v view   alt-s here   alt-w −working   alt-c density   alt-f auto-next   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-d done   alt-p snooze (P4)   alt-i decide   alt-n note   alt-r re-rank   alt-1…4 priority${this.fin ? "   tab focus field" : ""}`
       : "↑↓ move   ⏎ open   tab group   ^s sort   alt-v view   alt-s here   alt-w −working   alt-c density   alt-z fold   alt-m mark   alt-a all   alt-u unmark   alt-x close   alt-i decide   alt-1…4 priority   alt-0 auto   esc close";
 
     return v_flex()
