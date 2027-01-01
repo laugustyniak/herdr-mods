@@ -27,7 +27,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -63,6 +63,8 @@ const next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 const said = new Map();
 let folds = new Map();
 const repos = new Map();
+// When each agent was last read and what it looked like then (see dueReads).
+const reads = new Map();
 
 // One command loop for the module, not one per view: a loop cancelled with its view leaves its
 // nextCommand() waiter behind in the host, and the next command goes to that dead waiter.
@@ -776,7 +778,7 @@ export default class Feed extends View {
     }
   }
 
-  // Refreshes every agent, a few at a time; draws once something changed.
+  // Refreshes the agents that are due (see dueReads), a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
     if (!this.closed) this.tagTopics();
@@ -800,6 +802,9 @@ export default class Feed extends View {
         cx.notify();
         // The rows in view (around the chosen one) first.
         const near = new Set((this.shown ?? []).slice(Math.max(0, this.at - 4), this.at + 12).map((r) => r.address));
+        const terms = new Map(terminals().map((t) => [t.address, t]));
+        const sig = (a) => JSON.stringify([a.status, a.since, a.title, where.get(a.pane)?.branch, terms.get(a.address)?.labels]);
+        list = dueReads(reads, list, sig, near, Date.now());
         list = [...list.filter((a) => near.has(a.address)), ...list.filter((a) => !near.has(a.address))];
         for (let i = 0; i < list.length; i += BATCH) {
           if (this.closed) return;
@@ -888,6 +893,8 @@ export default class Feed extends View {
       ctx,
     };
     this.said.set(a.address, next);
+    const seen = reads.get(a.address);
+    if (seen) seen.at = Date.now();
     return found || ["text", "since", "prio", "short", "topic", "tier", "branch", "cwd", "repo", "tree", "done", "snooze", "woke", "note", "ctx", "reason", "next", "pick", "persona", "why", "human", "src"].some((k) => next[k] !== prev[k]);
   }
 

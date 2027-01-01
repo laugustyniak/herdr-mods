@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks, dueReads, SETTLE_MS, STALE_MS } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -1090,6 +1090,34 @@ test("pinWoken puts the woken rows in a group on top of any grouping", () => {
   assert.deepEqual(pinWoken(rows, "repo").map((g) => g.repo), [WOKEN, "r"]);
   assert.deepEqual(pinWoken([rows[0]], "none").map((g) => g.repo), [""]);
   assert.equal(pinWoken(rows, "none", { folds: new Map([[`none:${WOKEN}`, true]]) })[0].folded, true);
+});
+
+test("dueReads reads what changed, what works in view, and the rest once a minute", () => {
+  const reads = new Map();
+  const at = (now, agents, near = []) => {
+    const due = dueReads(reads, agents, (a) => `${a.status}|${a.title ?? ""}`, new Set(near), now).map((a) => a.address);
+    for (const a of due) reads.get(a).at = now;
+    return due;
+  };
+  const t0 = 1_000_000;
+  const idle = { address: "a", status: "idle" };
+  const busy = { address: "b", status: "working" };
+  assert.deepEqual(at(t0, [idle, busy]), ["a", "b"], "first sight");
+  assert.deepEqual(at(t0 + 5000, [idle, busy]), ["a", "b"], "still settling");
+  const t1 = t0 + SETTLE_MS;
+  assert.deepEqual(at(t1, [idle, busy]), [], "nothing new");
+  assert.deepEqual(at(t1, [idle, busy], ["a", "b"]), ["b"], "working and in view");
+  assert.deepEqual(at(t1 + 5000, [idle, { ...busy, status: "done" }]), ["b"], "status changed");
+  assert.deepEqual(at(t1 + 5000, [{ ...idle, title: "x" }]), ["a"], "what it shows changed");
+  assert.equal(reads.has("b"), false, "a closed agent is forgotten");
+  assert.deepEqual(at(t1 + 5000 + STALE_MS, [{ ...idle, title: "x" }]), ["a"], "once a minute");
+});
+
+test("dueReads asks again next round after a failed read", () => {
+  const reads = new Map();
+  const due = (now) => dueReads(reads, [{ address: "a", status: "idle" }], () => "same", new Set(), now).length;
+  due(1_000_000);
+  assert.equal(due(1_000_000 + SETTLE_MS), 1);
 });
 
 test("adviceOf carries the persona's file (decide.src)", () => {

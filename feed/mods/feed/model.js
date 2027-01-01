@@ -507,6 +507,24 @@ export function noteStatus(seen, agents, now) {
   return any;
 }
 
+// Which agents a round reads in full. `reads` (address -> { sig, changed, at }) is what the last rounds
+// saw; `sig(agent)` is what the app already knows of an agent, without asking. An agent is read when that
+// changed (and for SETTLE_MS after, a transcript is written a moment later), while it works in view, and
+// otherwise every STALE_MS. Agents that are gone are dropped.
+export const SETTLE_MS = 12000;
+export const STALE_MS = 60000;
+export function dueReads(reads, agents, sig, near, now) {
+  const here = new Set(agents.map((a) => a.address));
+  for (const address of [...reads.keys()]) if (!here.has(address)) reads.delete(address);
+  return agents.filter((a) => {
+    const s = sig(a);
+    const r = reads.get(a.address) ?? { sig: null, changed: 0, at: 0 };
+    if (r.sig !== s) Object.assign(r, { sig: s, changed: now });
+    reads.set(a.address, r);
+    return now - r.changed < SETTLE_MS || (a.status === "working" && near.has(a.address)) || now - r.at >= STALE_MS;
+  });
+}
+
 export const justChanged = (seen, address, now) => now - (seen.get(address)?.at || -Infinity) < HIGHLIGHT_MS;
 
 // The list as drawn: each named group's heading, then its rows.
