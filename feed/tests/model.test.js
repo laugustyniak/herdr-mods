@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN } from "../mods/feed/model.js";
+import { plain, clipSentences, lastAssistantText, screenText, repoOf, ago, order, groups, matches, indexOf, dayISO, triage, focusWords, focusHit, live, parseQuery, select, toggleToken, hasToken, tierOf, chipCounts, placeOf, issueOf, viewsOf, targetsOf, busy, closeWarning, midCut, tilde, pick, mix, branchLabel, contrast, shades, closeStep, ASK_MS, dueTopics, pooled, endSession, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, listItems, scrollTo, sections, foldKey, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, chipHue, negate, cycleAge, ageToken, hasFilter, topicSlug, topTopics, foldChips, chipTip, chipLabel, tileParts, adviceOf, suggestionOf, decideOf, nextLines, prioLook, cardBorder, draftOf, proofFrom, userSentSince, flowStep, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, visible, wakeText, pinWoken, WOKEN, ranks } from "../mods/feed/model.js";
 
 test("plain strips markdown", () => {
   assert.equal(plain("## Title\n- **bold** and `code`\n```js\nx()\n```\nSee [docs](http://x)."), "Title. bold and code. See docs.");
@@ -1095,4 +1095,15 @@ test("pinWoken puts the woken rows in a group on top of any grouping", () => {
 test("adviceOf carries the persona's file (decide.src)", () => {
   assert.equal(adviceOf({ "decide.src": " ~/.config/herdr/personas/coder.md " }).src, "~/.config/herdr/personas/coder.md");
   assert.equal(adviceOf({}).src, "");
+});
+
+test("cardBorder: the focused session's card wins with the thickest accent border", () => {
+  const base = { on: false, marked: true, edge: "#e", accent: "#a", half: "#h", surface: "#s" };
+  assert.deepEqual(cardBorder({ ...base, open: true }), { width: 3, color: "#a" });
+  assert.deepEqual(cardBorder({ ...base, on: true }), { width: 2, color: "#a" });
+});
+
+test("ranks: #N in the order drawn, folded groups counted, woken first", () => {
+  const list = [{ repo: WOKEN, rows: [{ address: "w" }] }, { repo: "working", folded: true, rows: [{ address: "x" }, { address: "y" }] }, { repo: "", rows: [{ address: "a" }] }];
+  assert.deepEqual([...ranks(list)], [["w", 1], ["x", 2], ["y", 3], ["a", 4]]);
 });

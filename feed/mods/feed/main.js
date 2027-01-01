@@ -27,7 +27,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken } from "./model.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -113,6 +113,14 @@ const EDIT_RULES = 'case "$2" in "~/"*) t="$HOME/${2#"~/"}";; *) t="$2";; esac; 
 // The persona files herdr-decide reads on this machine, whatever machine the session runs on.
 const PERSONAS = "~/.config/herdr/personas/";
 const DECIDE = '"$HOME/.local/bin/herdr-decide"';
+
+// The agent session focused in the window: the pane's shown or own terminal, else the chosen agent
+// (a pane may hold a shell while an agent is chosen), whichever is an agent's. Null when none is.
+function focusedAgent() {
+  const f = focused();
+  const live = new Set(agents().map((a) => a.address));
+  return [f?.shown, f?.terminal, f?.agent].find((a) => a && live.has(a)) ?? null;
+}
 
 export default class Feed extends View {
   init(_props, cx) {
@@ -206,7 +214,7 @@ export default class Feed extends View {
       this.tasks.push(cx.timer.after(50, (cx) => this.poll(cx)));
       this.tasks.push(cx.timer.every(POLL_MS, (cx) => this.poll(cx)));
       // The followed session is looked at every second, so the hop comes right after the reply.
-      if (this.page) this.tasks.push(cx.timer.every(1000, (cx) => this.flowTick(cx)));
+      if (this.page) this.tasks.push(cx.timer.every(1000, (cx) => (this.followFocus(cx), this.flowTick(cx))));
     }
     // Esc, tab and the rest come from keys.json (the app takes them before the popup); the open
     // popup gets them, a closed one drops them.
@@ -601,6 +609,16 @@ export default class Feed extends View {
 
   // Flow: the followed session turned working; if the user's message did that, the next one opens
   // after a breath.
+  // The session focused in the window: when it changes to an agent's, its card is chosen. Only on a
+  // change, so the arrows in Feed still move freely; focused() keeps naming the terminal under Feed.
+  followFocus(cx) {
+    const a = focusedAgent();
+    if (a === this.lastFocus || this.closed) return;
+    this.lastFocus = a;
+    if (a) this.sel = a;
+    cx.notify();
+  }
+
   flowTick(cx) {
     const follow = this.follow;
     if (!this.flow || !follow || this.closed || this.pending) return;
@@ -1081,13 +1099,15 @@ export default class Feed extends View {
 
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   // A rated one is outlined in its priority's colour, with a thicker edge on the left.
-  row(o, r, sel, now) {
+  row(o, r, sel, now, open) {
     const on = r === sel;
+    const focus = r.address === open;
     const marked = this.marks.has(r.address);
     const dot = { blocked: o.need, working: o.work, done: o.done }[r.status] ?? o.idle;
-    const surface = on ? o.selected : o.card;
+    // The open session's card is tinted towards the accent as well, so it stands out from the choice.
+    const surface = focus ? mix(o.selected, o.t.accent, 0.14) : on ? o.selected : o.card;
     const look = r.prio == null ? null : prioLook(prioColor(o.t, r.prio), o.selected, o.fg);
-    const border = cardBorder({ on, marked, edge: look?.edge, accent: o.t.accent, half: tint(o.t.accent, 0.45), surface });
+    const border = cardBorder({ on, marked, edge: look?.edge, accent: o.t.accent, half: tint(o.t.accent, 0.45), surface, open: focus });
     const parts = this.parts(r, on);
     const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
@@ -1128,7 +1148,12 @@ export default class Feed extends View {
           // The agent (or shell) the app's program table names, in one colour. The lines below start under it.
           .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
+          // Its place in the ranking as drawn.
+          .child(div().flex_none().text_size(12).font_family(MONO).text_color(focus ? o.accent : o.muted).child(`#${this.rank?.get(r.address) ?? "?"}`))
           .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
+          // The session open in the window, impossible to miss: a filled badge over the thick border.
+          .when(focus, (el) => el.child(div().flex_none().px(8).py(1).rounded(5).bg(o.t.accent).text_color(o.t.popover)
+            .text_size(12).font_bold().child("◉ FOCUS")))
           .child(div().flex_1())
           .when(isSnoozed(r, now), (el) => el.child(this.own(div(), `fd-zz-${r.address}`, r, () => this.startSnooze([r]))
             .flex_none().text_size(12).text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip("snooze again").child(`💤 ${wakeText(wakeAt(r.snooze), now)}`)))
@@ -1192,6 +1217,8 @@ export default class Feed extends View {
     const sorted = order(this.page ? visible(found, this.filter, now) : found, this.by);
     const cut = { folds, filtered: Boolean(this.filter.trim()), selected: this.sel };
     this.sections = this.page ? pinWoken(sorted, this.group, cut) : sections(sorted, this.group, cut);
+    this.rank = ranks(this.sections);
+    const open = focusedAgent();
     const list = listItems(this.sections);
     // Folded rows are not shown: no key moves to, marks or closes them.
     this.shown = list.flatMap((x) => (x.row ? [x.row] : []));
@@ -1223,7 +1250,7 @@ export default class Feed extends View {
     if (list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
     for (let i = this.first, used = 0; i < list.length && used < LIST_FILL; i++) {
       used += size(i);
-      items.push(list[i].row ? this.row(o, list[i].row, sel, now) : heading(list[i].group));
+      items.push(list[i].row ? this.row(o, list[i].row, sel, now, open) : heading(list[i].group));
     }
 
     const need = (this.page ? sorted : all).filter((r) => r.status === "blocked").length;

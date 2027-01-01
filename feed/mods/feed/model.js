@@ -144,7 +144,9 @@ export function prioLook(color, surface, fg) {
 
 // A card's border. Thick is the selection or a mark, thin the priority (edge; none when unrated):
 // the accent is the hue of a P pill in some themes, so the width has to tell them apart.
-export function cardBorder({ on, marked, edge, accent, half, surface }) {
+export function cardBorder({ on, marked, edge, accent, half, surface, open = false }) {
+  // The session open in the window: the thickest border, over the choice and the marks.
+  if (open) return { width: 3, color: accent };
   if (on) return { width: 2, color: accent };
   if (marked) return { width: 2, color: half };
   return { width: 1, color: edge ?? surface };
@@ -460,6 +462,11 @@ export function sections(rows, by, { folds = new Map(), filtered = false, select
   const rest = rows.filter((r) => r.status !== "working");
   const shut = folded("working");
   return [{ repo: "working", rows: working, folded: shut, kept: kept(working) }, ...(rest.length ? [{ repo: shut ? "" : "other", rows: rest, folded: false }] : [])];
+}
+
+// Each card's place in the list as drawn (#N): groups in order, folded rows counted. Map address -> n.
+export function ranks(list) {
+  return new Map(list.flatMap((g) => g.rows).map((r, i) => [r.address, i + 1]));
 }
 
 // Rows back from a snooze (label triage.woke) as a group of their own on top of any grouping, until
