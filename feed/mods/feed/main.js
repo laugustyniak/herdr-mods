@@ -1173,7 +1173,12 @@ export default class Feed extends View {
             .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r))))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
-          .child(this.pill(o, r)),
+          .child(this.pill(o, r))
+          // Close this one: the same confirmation as alt-x, for this session only.
+          .child(this.button(o, `fd-close-${r.address}`, r, "×", "close session (alt-x)", () => {
+            if (this.noting || this.snoozing) this.endNote();
+            this.ask("ask", [r]);
+          })),
       )
       // How full the context is, where the agent says; colour only in the bar, amber from 80%.
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
