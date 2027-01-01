@@ -107,6 +107,13 @@ const READ_FOCUS = `${EXPAND}; cat "$p" 2>/dev/null`;
 const WRITE_FOCUS = `${EXPAND}; printf '%s\\n' "$2" > "$p"`;
 // $1 = a persona file (decide.src), opened in the editor.
 const OPEN_RULES = `${EXPAND}; exec \${EDITOR:-nvim} "$p"`;
+// $1 = a session's folder, $2 = a persona file: the session's own rules, where herdr-decide reads them
+// first (<repo>/.claude/decide.md; outside git, decide.md in the folder), made from $2 when missing.
+const EDIT_RULES = 'case "$2" in "~/"*) t="$HOME/${2#"~/"}";; *) t="$2";; esac; ' +
+  'if top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then f="$top/.claude/decide.md"; else f="$1/decide.md"; fi; ' +
+  '[ -f "$f" ] || { mkdir -p "$(dirname "$f")" && cp "$t" "$f"; } && exec ${EDITOR:-nvim} "$f"';
+// The persona files herdr-decide reads on this machine, whatever machine the session runs on.
+const PERSONAS = "~/.config/herdr/personas/";
 const DECIDE = '"$HOME/.local/bin/herdr-decide"';
 
 export default class Feed extends View {
@@ -388,14 +395,14 @@ export default class Feed extends View {
 
   // A click on a part of a tile that does something of its own: neither the press nor the click
   // reaches the card, which would open the session. The tile is selected; the page takes the keyboard.
-  own(el, id, r, onClick) {
+  own(el, id, r, onClick, focus = true) {
     return el.id(id).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((e, cx) => {
         cx.stop_propagation();
         this.sel = r.address;
         onClick(e);
-        if (this.page) this.input.focus();
+        if (this.page && focus) this.input.focus();
         cx.notify();
       });
   }
@@ -577,8 +584,23 @@ export default class Feed extends View {
   // The persona file a suggestion followed, in $EDITOR in a new tab. Only here: a remote session's file
   // is on its machine, so it is only named.
   openRules(r) {
-    if (r.host !== "local") return notify({ title: "Decide rules", body: `${r.host}: ${r.src}`, timeout: 8000 });
-    run("tab.new", { name: "decide rules", argv: ["zsh", "-lc", OPEN_RULES, "rules", r.src] });
+    if (r.host !== "local" && !r.src.startsWith(PERSONAS)) return notify({ title: "Decide rules", body: `${r.host}: ${r.src}`, timeout: 8000 });
+    this.editor(["zsh", "-lc", OPEN_RULES, "rules", r.src]);
+  }
+
+  // Right-click on ⚡: the session's own rules, made from its persona's file when it has none; a
+  // session already on its own decide.md gets that one.
+  editRules(r) {
+    if (r.host !== "local") return notify({ title: "Decide rules", body: `${r.host}: make <repo>/.claude/decide.md there`, timeout: 8000 });
+    if (r.src && !r.src.startsWith(PERSONAS)) return this.openRules(r);
+    if (!r.cwd) return;
+    this.editor(["zsh", "-lc", EDIT_RULES, "rules", r.cwd, r.src || `${PERSONAS}coder.md`], r.cwd);
+  }
+
+  // An editor in a new tab; the popup goes first, or it would cover it.
+  editor(argv, folder) {
+    if (!this.page) this.dismiss("rules");
+    run("tab.new", { name: "decide rules", argv, ...(folder ? { folder } : {}) });
   }
 
   chosen() {
@@ -1036,7 +1058,7 @@ export default class Feed extends View {
       .children(["a", "b", "c"].map(letter))
       // The persona's file, when herdr-decide names it: a click opens it, the tooltip says where it is.
       .child(r.src
-        ? this.own(div(), `fd-rules-${r.address}`, r, () => this.openRules(r)).min_w(0).truncate().pl(4).text_size(11.5)
+        ? this.own(div(), `fd-rules-${r.address}`, r, () => this.openRules(r), false).min_w(0).truncate().pl(4).text_size(11.5)
           .text_color(o.muted).hover((el) => el.text_color(o.fg)).tooltip(`rules: ${r.src}`).child(line)
         : div().min_w(0).truncate().pl(4).text_size(11.5).text_color(o.muted).child(line));
   }
@@ -1112,7 +1134,8 @@ export default class Feed extends View {
           // herdr-decide on this session now.
           .child(this.own(div(), `fd-decide-${r.address}`, r, () => this.decide([r])).flex_none().text_size(12)
             .text_color(deciding.has(r.address) ? o.accent : o.dim).hover((el) => el.text_color(o.fg))
-            .tooltip("decide now (alt-i)").child(deciding.has(r.address) ? "…" : "⚡"))
+            .on_mouse_down("right", (_e, cx) => (cx.stop_propagation(), (this.sel = r.address), this.editRules(r)))
+            .tooltip("decide now (alt-i) · right-click: this session's rules").child(deciding.has(r.address) ? "…" : "⚡"))
           .when(r.tier != null, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().font_family(MONO).text_color(o.muted).child(`T${r.tier}`)))
           // Click: the next priority by hand; right-click: back to the model. Unrated shows a quiet P-.
           .child(this.pill(o, r)),

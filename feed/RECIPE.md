@@ -69,7 +69,13 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   it runs), then read those rows again. It only writes the labels above.
 - Where the suggestion's rules are: herdr-decide labels `decide.src` (the persona file, `~` for home).
   The `<persona>: <reason>` text then opens that file in `$EDITOR` (`tab.new` with `argv`, `~/`
-  expanded in the shell) and its tooltip names it; for a remote session it only names it.
+  expanded in the shell; the popup closes first, the page leaves the keyboard to the editor) and its
+  tooltip names it. Files under `~/.config/herdr/personas/` are read on this machine for every
+  session, so they open here; a remote session's own `decide.md` is only named.
+- Right-click on `⚡`: the session's own rules, where herdr-decide reads them first
+  (`<repo>/.claude/decide.md`; outside git, `decide.md` in its folder). Missing, it is made from the
+  persona's file (`decide.src`, else `coder.md`) and opened; a session already on its own file gets
+  that one. Local sessions only.
 - Every text reads at 4.5:1 or more on the chosen card (`readable`). The time
   fades with age: text colour under an hour, halfway to muted under a day,
   then muted (`freshColor`).
