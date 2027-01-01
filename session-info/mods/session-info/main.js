@@ -114,7 +114,7 @@ export default class SessionInfo extends View {
         this.live = g;
         this.error = null;
         this.fetchPr(out.git, cx);
-        if (leaders().some((l) => l.address === address)) this.nameTab(a.tab, out.title);
+        if (!props()?.address && leaders().some((l) => l.address === address)) this.nameTab(a.tab, out.title);
       } catch (e) {
         if (seq === this.seq) { this.error = String(e?.message ?? e); changed = true; }
       } finally {

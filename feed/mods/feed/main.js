@@ -26,9 +26,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { agents, focused, panes, terminals, run, exec, hc, theme, props, closeOverlay, nextCommand, checking, notify, settings, window as appWindow } from "herdr";
+import { agents, focused, panes, terminals, run, exec, hc, theme, props, openOverlay, closeOverlay, nextCommand, checking, notify, settings, appHome, window as appWindow } from "herdr";
 import { prioOf, prioColor, setPrio, PRIO, LEVELS } from "./prio.js";
-import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, neighbour, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, answerOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
+import { sessionStats } from "./stats.js";
+import { clipSentences, lastAssistantText, screenText, placeOf, ago, order, indexOf, neighbour, dayISO, parseQuery, select, hasToken, toggleToken, focusWords, focusHit, tierOf, chipCounts, viewsOf, chipLabel, chipTip, foldChips, topTopics, hasFilter, chipHue, negate, cycleAge, ageToken, contextOf, noteStatus, justChanged, HIGHLIGHT_MS, listItems, scrollTo, sections, foldKey, targetsOf, busy, closeWarning, closeStep, dueTopics, pooled, endSession, midCut, tilde, pick, mix, shades, branchLabel, issueOf, STATUS, readable, freshColor, hueOf, farHues, fromHue, spaceLine, clipStart, charsPerLine, rowHeight, tileParts, adviceOf, answerOf, nextLines, flowStep, flowNext, flowBlock, holds, userSentSince, draftOf, proofFrom, prioLook, cardBorder, stampISO, wakeAt, snoozeUntil, isSnoozed, wakeDue, wakeText, visible, pinWoken, ranks, dueReads } from "./model.js";
 
 const POLL_MS = 5000;
 const BATCH = 8;
@@ -141,11 +142,13 @@ export default class Feed extends View {
     this.marks = new Set();
     // The card whose P pill menu is open (address), or null.
     this.prioMenu = null;
+    this.cardMenu = null;
     // Option letters clicked on a card, by "address reply-time": a new reply has new options.
     this.letters = new Map();
     this.seen = new Map();
     const p = props() ?? {};
     this.page = p.mode === "page";
+    this.single = this.page && localStorage.getItem("presentation") === "single";
     this.sorts = this.page ? PAGE_SORTS : PAGE_SORTS.slice(1);
     this.by = this.sorts[0];
     this.group = this.page ? "none" : "repo";
@@ -173,7 +176,9 @@ export default class Feed extends View {
       this.setFilter(this.input.value());
       cx.notify();
     });
-    this.input.on("submit", () => (this.asking ? this.confirmClose() : this.snoozing ? this.saveSnooze(this.input.value()) : this.noting ? this.saveNote() : this.go(this.chosen())));
+    this.input.on("submit", () => {
+      if (!this.statsMode) return this.asking ? this.confirmClose() : this.snoozing ? this.saveSnooze(this.input.value()) : this.noting ? this.saveNote() : this.go(this.chosen());
+    });
     // The popup's keys arrive only while the keyboard is in the filter, so it takes it back.
     // The page is a permanent block beside the terminals: it never takes the keyboard by itself,
     // only a click on it does.
@@ -252,6 +257,7 @@ export default class Feed extends View {
     this.ask("cancel");
     this.stopJump();
     this.filter = text;
+    this.focusPreview = null;
     this.sel = null;
     this.at = 0;
     this.first = 0;
@@ -305,9 +311,17 @@ export default class Feed extends View {
   }
 
   command(c) {
+    if (this.statsMode) {
+      if (c === "escape") {
+        this.setPresentation(this.single);
+        this.cx.notify();
+      }
+      return;
+    }
     // Any key of Feed's means the user is busy here: a waiting jump is off, an open menu closes.
     this.stopJump();
     this.prioMenu = null;
+    this.cardMenu = null;
     // While a close waits for its answer any other command only cancels it.
     if (this.asking && c !== "close") return this.cancelAsk();
     const sel = this.chosen();
@@ -332,7 +346,7 @@ export default class Feed extends View {
       localStorage.setItem("flow", this.flow ? "on" : "off");
     }
     else if (c === "note" && this.page && sel) this.startNote(sel);
-    else if (c === "rerank" && this.page) this.rerank();
+    else if (c === "rerank" && this.page) this.fin ? this.saveFocus(true) : this.rerank();
     else if (c === "decide" && targets.length) (targets.length === 1 ? this.answer(targets[0]) : this.decide(targets));
     else if (c === "sort") this.by = next(this.sorts, this.by);
     else if (c === "fold") {
@@ -538,28 +552,78 @@ export default class Feed extends View {
   }
 
   // The text goes in as an argument, never into the script.
-  async saveFocus() {
+  async saveFocus(force = false) {
+    if (reranking || this.savingFocus) return;
+    this.savingFocus = true;
+    const text = this.fin.value();
     // Now, while the keyboard is still here: after the write it could be in a terminal.
     this.input.focus();
-    const r = await exec("sh", ["-c", WRITE_FOCUS, "sh", this.focusFile, this.fin.value().trim()]).catch((e) => ({ code: 1, stderr: String(e) }));
+    const r = await exec("sh", ["-c", WRITE_FOCUS, "sh", this.focusFile, text]).catch((e) => ({ code: 1, stderr: String(e) }));
+    this.savingFocus = false;
     if (r.code !== 0) return notify({ title: "Focus not saved", body: r.stderr.trim().slice(-300), level: "error" });
     // Until the re-rank is back, rows that mention a focus word rank first as P1?.
-    this.guess = focusWords(this.fin.value());
+    this.guess = focusWords(text);
     this.cx.notify();
-    this.rerank();
+    return this.rerank(force);
   }
 
   // The rating command (prop rerank, else herdr-prio as prio.js runs it), in the background.
-  async rerank() {
-    if (reranking) return notify({ title: "Re-rank", body: "Already running", level: "warning", timeout: 3000 });
+  async rerank(force = false, address = null) {
+    if (reranking || this.savingFocus) return notify({ title: "Re-rank", body: "Already running", level: "warning", timeout: 3000 });
     reranking = true;
-    notify({ title: "Re-rank", body: "Rating sessions...", timeout: 3000 });
-    const r = await exec("zsh", ["-lc", props()?.rerank || PRIO], { timeout: 600000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
-    reranking = false;
-    this.guess = null;
-    notify(r.code === 0
-      ? { title: "Re-rank done", body: r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n") || "unchanged", level: "success", timeout: 6000 }
-      : { title: "Re-rank failed", body: r.stderr.trim().slice(-300), level: "error" });
+    this.rankingStatus = force ? "Preparing…" : null;
+    this.cx.notify();
+    const title = address ? "Reprioritize session" : "Re-rank";
+    notify({ title, body: address ? `Rating ${address}…` : "Rating sessions...", timeout: 3000 });
+    let progressFile, progressDir, progressTimer, progress;
+    let r;
+    const readProgress = async () => {
+      try {
+        const read = await exec("cat", [progressFile], { timeout: 2000 });
+        if (read.code === 0) return JSON.parse(read.stdout);
+      } catch {}
+      return null;
+    };
+    try {
+      let args = ["-lc", props()?.rerank || PRIO];
+      if (force) {
+        const dir = await exec("sh", ["-c", 'mkdir -p "$HOME/.local/state/herdr" && mktemp -d "$HOME/.local/state/herdr/rank.XXXXXXXX"']);
+        if (dir.code !== 0 || !dir.stdout.trim()) throw new Error(dir.stderr || "Cannot create progress file");
+        progressDir = dir.stdout.trim();
+        progressFile = `${progressDir}/progress.json`;
+        args = ["-lc", `exec ${PRIO} --force "$@"`, "herdr-prio",
+          "--focus-file", this.focusFile ?? "", "--progress-file", progressFile, ...(address ? ["--", address] : [])];
+        progressTimer = this.cx.timer.every(500, async (cx) => {
+          const value = await readProgress();
+          if (value && reranking && progressTimer && !this.closed) {
+            this.rankingStatus = `${value.processed}/${value.total} processed`;
+            cx.notify();
+          }
+        });
+      }
+      r = await exec("zsh", args, { timeout: 600000 });
+      if (progressFile) progress = await readProgress();
+    } catch (e) {
+      r = { code: 1, stdout: "", stderr: String(e) };
+    } finally {
+      progressTimer?.cancel();
+      progressTimer = null;
+      if (progressDir) {
+        await exec("sh", ["-c", 'rm -f -- "$1/progress.json" "$1/progress.json.tmp" && rmdir -- "$1"', "sh", progressDir]).catch(() => {});
+      }
+      reranking = false;
+      this.guess = null;
+    }
+    if (force) this.rankingStatus = progress
+      ? `${progress.processed}/${progress.total} processed · ${progress.rated} rated${progress.failed ? ` · ${progress.failed} failed` : ""}${r.code ? " · interrupted" : ""}`
+      : r.code ? "Prioritization failed" : "Prioritization finished";
+    if (!this.closed) this.cx.notify();
+    const failed = r.code !== 0 || (address && progress?.failed);
+    const detail = r.stdout.trim().split("\n").filter(Boolean).slice(-3).join("\n");
+    const unchanged = address && progress?.processed ? "Priority unchanged. Manual ratings are kept." : "No sessions rated.";
+    notify(failed
+      ? { title: `${title} failed`, body: r.stderr.trim().slice(-300), level: "error" }
+      : { title: `${title} done`, body: detail || unchanged, level: "success", timeout: 6000 });
     if (current && !current.closed) current.poll(current.cx);
   }
 
@@ -615,12 +679,15 @@ export default class Feed extends View {
   }
 
   chosen() {
-    return this.shown?.find((r) => r.address === this.sel);
+    return this.shown?.find((r) => r.address === this.sel) ?? this.preview;
   }
 
   // Moves the choice by d rows from where it is now.
   step(d) {
     this.stopJump();
+    this.cardMenu = null;
+    this.prioMenu = null;
+    this.focusPreview = null;
     const r = neighbour(this.shown ?? [], this.sel, this.at, d);
     if (r) this.sel = r.address;
   }
@@ -629,7 +696,7 @@ export default class Feed extends View {
   // popup only moves the choice. Not while a note or a snooze is typed: the jump takes the keyboard.
   walk(d) {
     if (this.noting || this.snoozing) return;
-    if (!this.page) return this.step(d);
+    if (!this.page || this.single) return this.step(d);
     // The window's focus is looked at once a second: take in a change since.
     this.followFocus(this.cx);
     const from = this.sel;
@@ -650,7 +717,10 @@ export default class Feed extends View {
     const a = focusedAgent();
     if (a === this.lastFocus || this.closed) return;
     this.lastFocus = a;
-    if (a) this.sel = a;
+    if (a) {
+      this.sel = a;
+      if (this.single) this.focusPreview = a;
+    }
     cx.notify();
   }
 
@@ -817,6 +887,10 @@ export default class Feed extends View {
   // Refreshes the agents that are due (see dueReads), a few at a time; draws once something changed.
   // A round still running (a slow machine) is not started again.
   poll(cx) {
+    if (this.statsMode) {
+      if (!this.closed && Date.now() - (this.statsAt ?? 0) >= 15000) this.refreshStats(cx);
+      return;
+    }
     if (!this.closed) this.tagTopics();
     if (this.page && !this.closed) this.wake().catch(() => {});
     if (this.asking) {
@@ -1142,9 +1216,226 @@ export default class Feed extends View {
       .text_size(15).text_color(o.muted).hover((el) => el.border_color(o.muted).text_color(o.fg)).tooltip(tip).child(glyph);
   }
 
+  openCardMenu(r, cx) {
+    cx.stop_propagation();
+    this.cancelAsk();
+    this.stopJump();
+    this.prioMenu = null;
+    this.sel = r.address;
+    this.cardMenu = r.address;
+    cx.notify();
+  }
+
+  reviewButton(o, id, label, action, enabled = true, active = false) {
+    return div().id(id).flex_none().px(8).py(4).rounded(5).text_size(12)
+      .text_color(enabled ? o.fg : o.dim).bg(active ? o.selected : o.card)
+      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(o.hover))
+        .on_click((_, cx) => {
+          cx.stop_propagation();
+          action();
+          cx.notify();
+        }))
+      .child(label);
+  }
+
+  setPresentation(single) {
+    this.statsMode = false;
+    this.single = single;
+    this.cardMenu = null;
+    this.prioMenu = null;
+    this.cancelAsk();
+    this.stopJump();
+    this.focusPreview = null;
+    if (single) {
+      this.follow = null;
+      const focused = focusedAgent();
+      if (focused) this.sel = this.focusPreview = focused;
+    }
+    localStorage.setItem("presentation", single ? "single" : "list");
+    this.input.focus();
+  }
+
+  async refreshStats(cx) {
+    if (this.statsLoading) return;
+    this.statsLoading = true;
+    this.statsAt = Date.now();
+    cx.notify();
+    const projects = this.refreshStatsProjects();
+    try {
+      const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: { all: true } });
+      const r = await exec("sh", ["-c", 'printf "%s\\n" "$1" | hc connect', "sh", request], { timeout: 10000 });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`);
+      const reply = r.stdout.trim().split("\n").map((line) => JSON.parse(line)).find((line) => line.id === 1);
+      if (!Array.isArray(reply?.result?.terminals)) throw new Error(reply?.error?.message || "No terminal inventory");
+      this.statsSnapshot = reply.result;
+      this.statsError = null;
+    } catch (e) {
+      this.statsError = String(e);
+    } finally {
+      await projects;
+      this.statsLoading = false;
+      if (!this.closed) cx.notify();
+    }
+  }
+
+  async refreshStatsProjects() {
+    try {
+      const r = await exec("python3", [`${appHome()}/mods/feed/stats-projects.py`], { timeout: 5000 });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`);
+      const projects = JSON.parse(r.stdout);
+      if (!Array.isArray(projects)) throw new Error("No project list");
+      this.statsProjects = projects;
+      this.statsProjectsError = null;
+    } catch (e) {
+      this.statsProjectsError = String(e);
+    }
+  }
+
+  projectStatsPanel(o, { rows, unmapped }) {
+    const max = Math.max(1, unmapped.live, ...rows.map((p) => p.live));
+    const sessionRow = (session) => {
+      const color = session.prio == null ? o.dim : readable(prioColor(o.t, session.prio), o.selected, o.fg);
+      return div().id(`fd-project-session-${session.address}`).px(5).py(3).rounded(4).text_size(12)
+        .truncate().text_color(color).cursor_pointer().hover((el) => el.bg(o.hover))
+        .tooltip(session.name)
+        .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+        .on_click((_, cx) => {
+          cx.stop_propagation();
+          this.go(session, { passing: true });
+          this.follow = null;
+        })
+        .child(session.name);
+    };
+    const row = (p) => {
+      const open = this.statsExpandedProject === p.id;
+      const tier = p.tier == null ? "—" : `T${p.tier}`;
+      const bar = (count, color) => div().h_full().w(`${count * 100 / max}%`).bg(color);
+      return v_flex().id(`fd-project-${p.id}`).px(8).py(5).gap(4).rounded(5)
+        .bg(open ? o.selected : o.card).cursor_pointer().hover((el) => el.bg(o.hover))
+        .tooltip([p.name, p.status && p.status !== "active" ? p.status : "", p.goal].filter(Boolean).join(" · "))
+        .on_click((_, cx) => {
+          this.statsExpandedProject = open ? null : p.id;
+          cx.notify();
+        })
+        .child(h_flex().gap(7).items_center()
+          .child(div().w(25).flex_none().text_size(11.5).text_color(p.tier && p.tier <= 4 ? prioColor(o.t, p.tier) : o.dim).child(tier))
+          .child(div().flex_1().min_w(0).truncate().text_color(p.status === "archived" || p.status === "closed" ? o.muted : o.fg).child(p.name))
+          .child(div().flex_none().text_size(12).font_semibold().child(String(p.live))))
+        .when(p.live > 0, (el) => el.child(h_flex().h(4).ml(32).rounded(2).overflow_hidden().bg(o.line)
+          .child(bar(p.blocked, o.need))
+          .child(bar(p.working, o.work))
+          .child(bar(p.live - p.blocked - p.working, o.muted))))
+        .when(open, (el) => el.child(v_flex().pl(32).gap(3).text_size(11.5).text_color(o.muted)
+          .child(div().whitespace_normal().child([`${p.present} on selected day`, p.goal, p.status].filter(Boolean).join(" · ")))
+          .when(Boolean(p.types.length), (details) => details.child(div().whitespace_normal()
+            .child(p.types.map(([agent, count]) => `${agent} ${count}`).join(" · "))))
+          .children(p.sessions.map(sessionRow))));
+    };
+    const legend = (label, color) => h_flex().flex_none().items_center().gap(4).text_size(11)
+      .child(div().w(6).h(6).rounded(2).bg(color)).child(div().text_color(o.dim).child(label));
+    return v_flex().id("fd-stats-projects").flex_none().gap(3)
+      .child(h_flex().px(8).items_center().justify_between().gap(8).text_size(12)
+        .child(div().font_semibold().child("Second Brain projects"))
+        .child(div().flex_none().text_color(o.dim).child("Live agents")))
+      .child(h_flex().px(8).gap(7).flex_wrap()
+        .child(legend("Needs you", o.need)).child(legend("Working", o.work)).child(legend("Other live", o.muted)))
+      .when(Boolean(this.statsProjectsError), (el) => el.child(div().whitespace_normal().text_color(o.need).child(this.statsProjectsError)))
+      .children(rows.map(row))
+      .when(Boolean(unmapped.live || unmapped.present), (el) => el.child(row({ ...unmapped, id: "unmapped", name: "Unmapped sessions" })));
+  }
+
+  statsPanel(o, now) {
+    const day = this.statsDay ?? dayISO(now);
+    const setDay = (delta) => { this.statsDay = dayISO(new Date(`${day}T12:00:00`).getTime(), delta); };
+    const s = this.statsSnapshot && sessionStats(this.statsSnapshot, day, this.statsProjects);
+    const count = (label, value) => h_flex().flex_none().items_center().justify_between().gap(8)
+      .child(div().min_w(0).truncate().child(label)).child(div().flex_none().font_semibold().child(String(value)));
+    const group = (title, items) => v_flex().flex_none().gap(5).p(9).rounded(6).bg(o.card)
+      .child(div().text_size(11.5).text_color(o.dim).child(title))
+      .children(items.map(([label, value]) => count(label, value)));
+    return v_flex().id("fd-stats").flex_1().min_h(0).gap(8)
+      .child(h_flex().flex_none().gap(5).items_center()
+        .child(this.reviewButton(o, "fd-stats-prev", "‹", () => setDay(-1)))
+        .child(div().flex_none().child(day))
+        .child(this.reviewButton(o, "fd-stats-next", "›", () => setDay(1), day < dayISO(now)))
+        .child(div().flex_1())
+        .child(this.reviewButton(o, "fd-stats-refresh", this.statsLoading ? "Refreshing…" : "Refresh", () => this.refreshStats(this.cx), !this.statsLoading)))
+      .when(Boolean(this.statsError), (el) => el.child(div().whitespace_normal().text_color(o.need).child(this.statsError)))
+      .when(!s && this.statsLoading, (el) => el.child(div().text_color(o.muted).child("Loading session inventory…")))
+      .when(Boolean(s), (el) => el.child(v_flex().flex_1().min_h(0).overflow_y_scrollbar().gap(8)
+        .child(this.projectStatsPanel(o, s.projects))
+        .child(group("Selected day", [["Present that day", s.present], ["Started", s.started], ["Finished", s.finished], ...s.dailyTypes]))
+        .child(group("Live now", [["Total", s.live], ...s.states]))
+        .child(group("Live by agent", s.liveTypes))
+        .child(group("Live by space", s.spaces))
+        .child(group("Live by server", s.hosts))
+        .when(Boolean(s.unavailable.length), (body) => body.child(div().whitespace_normal().text_color(o.need)
+          .child(`Unavailable servers: ${s.unavailable.join(", ")}`)))
+        .child(div().whitespace_normal().text_size(11.5).text_color(o.dim)
+          .child("From Herdr's retained terminal records. Removed records and offline servers can leave gaps."))));
+  }
+
+  singleCard(o, r, now) {
+    if (!r) return div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.");
+    const move = (d) => {
+      if (this.noting || this.snoozing) return;
+      this.step(d);
+      this.input.focus();
+    };
+    const outside = !this.shown.some((row) => row.address === r.address);
+    return v_flex().id("fd-single-card").flex_1().min_h(0).gap(8)
+      .child(v_flex().flex_1().min_h(0).overflow_hidden()
+        .on_scroll_wheel((e, cx) => {
+          const dy = e.delta_lines?.y ?? e.delta.y;
+          if (!dy || this.asking || this.noting || this.snoozing || this.cardMenu || this.prioMenu) return;
+          cx.stop_propagation();
+          this.step(Math.sign(dy));
+          // Several wheel events can arrive before a render.
+          this.at = indexOf(this.shown, this.sel, this.at);
+          cx.notify();
+        })
+        .child(this.row(o, r, r, now, focusedAgent(), true)))
+      .child(h_flex().flex_none().justify_between().items_center().gap(5).px(8).py(6)
+        .child(this.reviewButton(o, "fd-single-prev", "‹ Previous", () => move(-1), this.at > 0))
+        .child(div().flex_none().text_color(o.muted).text_size(11).child(outside ? "Outside filter" : `${this.at + 1} / ${this.shown.length}`))
+        .child(this.reviewButton(o, "fd-single-next", "Next ›", () => move(1), this.at + 1 < this.shown.length)))
+      .child(h_flex().flex_none().gap(5).px(8).pb(8)
+        .child(this.reviewButton(o, "fd-single-open", "Open session", () => this.go(r)))
+        .child(this.reviewButton(o, "fd-single-info", "Session Info", () => {
+          openOverlay({ mod: "session-info", kind: "dialog", width: 540, height: 0.8, props: { address: r.address } });
+        })));
+  }
+
+  cardActions(o, r, card) {
+    if (this.cardMenu !== r.address) return card;
+    const item = (id, label, action) => div().id(`fd-card-${id}-${r.address}`)
+      .px(10).py(6).rounded(5).cursor_pointer().text_color(o.fg).hover((el) => el.bg(o.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.cardMenu = null;
+        action();
+        cx.notify();
+      }).child(label);
+    const menu = v_flex().id(`fd-card-menu-${r.address}`).p(4).min_w(180).rounded(8)
+      .border(1).border_color(o.line).bg(o.selected).text_size(12.5)
+      .on_mouse_down_out((_e, cx) => {
+        if (this.cardMenu === r.address) {
+          this.cardMenu = null;
+          cx.notify();
+        }
+      })
+      .child(item("reprioritize", "Reprioritize", () => this.rerank(true, r.address)))
+      .child(item("close", "Close session…", () => {
+        if (this.noting || this.snoozing) this.endNote();
+        this.ask("ask", [r]);
+      }));
+    return Popup.new(`fd-card-actions-${r.address}`, card).anchor("top_right").content(menu);
+  }
+
   // A card per session: a surface a step above the panel; the chosen one brighter, with an accent border.
   // A rated one is outlined in its priority's colour, with a thicker edge on the left.
-  row(o, r, sel, now, open) {
+  row(o, r, sel, now, open, expanded = false) {
     const on = r === sel;
     const focus = r.address === open;
     const marked = this.marks.has(r.address);
@@ -1157,10 +1448,12 @@ export default class Feed extends View {
     const parts = this.parts(r, on);
     const perLine = charsPerLine(this.wide());
     // Cut from the front: the question is at the end. The max height only backs up the estimate.
-    const report = parts.text == null ? null : clipStart(parts.text, perLine * parts.lines - 8);
-    return v_flex()
+    const reportLines = expanded ? 8 : parts.lines;
+    const report = parts.text == null ? null : clipStart(parts.text, perLine * reportLines - 8);
+    const card = v_flex()
       .id(`fd-${r.address}`)
       .flex_none()
+      .when(expanded, (el) => el.flex_1().min_h(0))
       .relative()
       .gap(5)
       // Border and padding add up to the same either way, so choosing a card doesn't move what is in it.
@@ -1172,6 +1465,7 @@ export default class Feed extends View {
       .border_color(border.color)
       .when(!on, (el) => el.hover((el) => el.bg(o.hover)))
       .cursor_pointer()
+      .on_mouse_down("right", (_e, cx) => this.openCardMenu(r, cx))
       .on_click((e, cx) => {
         const mods = e?.modifiers ?? {};
         const marking = mods.control || mods.shift || mods.platform;
@@ -1195,8 +1489,10 @@ export default class Feed extends View {
           .when(Boolean(r.icon), (el) => el.child(svg(r.icon).size(13).flex_none().text_color(o.muted)))
           .when(marked, (el) => el.child(div().flex_none().font_semibold().text_color(o.t.accent).child("✓")))
           // Its place in the ranking as drawn.
-          .child(div().flex_none().text_size(12).font_family(MONO).text_color(focus ? o.accent : o.muted).child(`#${this.rank?.get(r.address) ?? "?"}`))
-          .child(div().min_w(0).truncate().font_semibold().when(r.status === "blocked", (el) => el.font_bold()).text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
+          .when(Boolean(this.rank?.get(r.address)), (el) => el.child(div().flex_none().text_size(12).font_family(MONO).text_color(focus ? o.accent : o.muted).child(`#${this.rank.get(r.address)}`)))
+          .child(div().min_w(0).font_semibold().when(expanded, (el) => el.whitespace_normal().text_size(17))
+            .when(!expanded, (el) => el.truncate()).when(r.status === "blocked", (el) => el.font_bold())
+            .text_color(justChanged(this.seen, r.address, now) ? o.accent : look?.name ?? o.fg).child(r.name))
           // The session open in the window, impossible to miss: a filled badge over the thick border.
           .when(focus, (el) => el.child(div().flex_none().px(8).py(1).rounded(5).bg(o.t.accent).text_color(o.t.popover)
             .text_size(12).font_bold().child("◉ FOCUS")))
@@ -1223,16 +1519,19 @@ export default class Feed extends View {
       .when(r.ctx != null, (el) => el.child(div().pl(17).child(div().w_full().h(2).rounded(1).bg(o.line)
         .child(div().h(2).rounded(1).w(`${r.ctx}%`).bg(r.ctx >= 80 ? o.t.ansi3 : o.t.dim)))))
       .child(this.where(o, r))
+      .when(expanded, (el) => el.child(div().pl(17).whitespace_normal().text_size(11.5).text_color(o.muted)
+        .child([issueOf(r), r.topic, r.ctx != null && `Context ${r.ctx}%`].filter(Boolean).join(" · "))))
       // What the session needs, in one sentence; as tall as height() counts it.
       .when(Boolean(parts.next), (el) => el.child(div().pl(17).text_size(13).line_height(1.5)
         .h(19.5 * nextLines(parts.next, parts.wrap, perLine)).overflow_hidden().text_color(o.fg)
         .when(parts.wrap === 1, (el) => el.truncate()).child(parts.next)))
       .when(Boolean(parts.answer), (el) => el.child(div().pl(17).h(20).truncate().text_size(12.5).text_color(answering ? o.accent : o.fg).child(parts.answer.line)))
       .when(Boolean(parts.suggest), (el) => el.child(this.suggestion(o, r, parts.suggest)))
-      .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * parts.lines).overflow_hidden().text_color(o.muted)
+      .when(report != null, (el) => el.child(div().pl(17).text_size(13).line_height(1.5).max_h(19.5 * reportLines).overflow_hidden().text_color(o.muted)
         .when(!report, (el) => el.italic()).child(report || "…")))
       .when(Boolean(parts.note), (el) => el.child(div().pl(17).text_size(12.5).text_color(o.fg).child(`✎ ${parts.note}`)))
       .when(Boolean(parts.reason), (el) => el.child(div().pl(17).truncate().text_size(11.5).text_color(o.muted).child(parts.reason)));
+    return this.cardActions(o, r, card);
   }
 
   render() {
@@ -1276,7 +1575,10 @@ export default class Feed extends View {
     this.shown = list.flatMap((x) => (x.row ? [x.row] : []));
     this.at = indexOf(this.shown, this.sel, this.at);
     const sel = this.shown[this.at];
-    this.sel = sel?.address ?? null;
+    const preview = this.single && this.focusPreview && !this.shown.some((r) => r.address === this.focusPreview)
+      ? all.find((r) => r.address === this.focusPreview) : null;
+    this.preview = preview;
+    this.sel = preview?.address ?? sel?.address ?? null;
 
     // The window of items that keeps the chosen one in sight (the list doesn't scroll itself). A
     // window starting inside a group keeps that group's heading on top.
@@ -1299,8 +1601,8 @@ export default class Feed extends View {
         .child(div().flex_1().h(1).bg(o.line));
     };
     const items = [];
-    if (list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
-    for (let i = this.first, used = 0; i < list.length && used < LIST_FILL; i++) {
+    if (!this.single && list[this.first]?.row && list[this.first].group.repo) items.push(heading(list[this.first].group));
+    for (let i = this.first, used = 0; !this.single && i < list.length && used < LIST_FILL; i++) {
       used += size(i);
       items.push(list[i].row ? this.row(o, list[i].row, sel, now, open) : heading(list[i].group));
     }
@@ -1354,7 +1656,16 @@ export default class Feed extends View {
       })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (k === "escape" && this.asking) this.ask("cancel");
+        if (this.statsMode) {
+          if (k === "escape") {
+            this.setPresentation(this.single);
+            cx.stop_propagation();
+            cx.notify();
+          }
+          return;
+        }
+        if (k === "escape" && this.cardMenu) this.cardMenu = null;
+        else if (k === "escape" && this.asking) this.ask("cancel");
         else if (k === "escape") return this.page ? this.back() : this.dismiss("esc key");
         else if (this.asking && (k === "down" || k === "up")) this.ask("cancel");
         else if (k === "down") this.step(1);
@@ -1366,20 +1677,42 @@ export default class Feed extends View {
       .child(
         h_flex().id("fd-filter").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
           .on_click(() => (this.cancelAsk(), this.input.focus()))
-          .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(o.fg)),
+          .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13).text_color(o.fg))
+          .when(this.page, (el) => el.child(h_flex().flex_none().gap(4)
+            .child(this.reviewButton(o, "fd-show-list", "List", () => this.setPresentation(false), true, !this.single && !this.statsMode))
+            .child(this.reviewButton(o, "fd-show-single", "Single", () => this.setPresentation(true), true, this.single && !this.statsMode))
+            .child(this.reviewButton(o, "fd-show-stats", "Stats", () => {
+              this.cancelAsk();
+              this.stopJump();
+              this.follow = null;
+              this.statsMode = true;
+              this.refreshStats(this.cx);
+            }, true, this.statsMode)))),
       )
-      .child(this.snoozing ? this.snoozeRow(o, now) : this.chipRow(o, chipGroups, chips, counts))
-      .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary))
-      .when(Boolean(this.fin), (el) =>
+      .when(!this.statsMode, (el) => el
+        .child(this.snoozing ? this.snoozeRow(o, now) : this.chipRow(o, chipGroups, chips, counts))
+        .child(div().flex_none().truncate().mt(-8).text_size(11.5).text_color(o.dim).child(summary)))
+      .when(Boolean(this.fin) && !this.statsMode, (el) =>
         el.child(
           h_flex().id("fd-focus").h(36).flex_none().px(14).gap(12).items_center().rounded(9).bg(o.sunk)
             .on_click(() => (this.cancelAsk(), this.fin.focus()))
             .child(div().flex_none().text_size(12).text_color(o.dim).child("Focus"))
-            .child(Input.new(this.fin).flex_1().h_full().text_size(13).text_color(o.fg)),
+            .child(Input.new(this.fin).flex_1().min_w(0).h_full().text_size(13).text_color(o.fg))
+            .when(Boolean(this.rankingStatus), (row) => row.child(
+              div().id("fd-ranking-progress").flex_none().text_size(11).text_color(o.dim).child(this.rankingStatus),
+            ))
+            .child(div().id("fd-run-prioritization").flex_none().px(9).py(4).rounded(5)
+              .bg(o.card).text_size(12).text_color(reranking ? o.dim : o.fg)
+              .when(!reranking, (button) => button.cursor_pointer().hover((el) => el.bg(o.selected)))
+              .on_click((_e, cx) => {
+                cx.stop_propagation();
+                if (!reranking) this.saveFocus(true);
+              })
+              .child("Run prioritization")),
         ),
       )
       .child(
-        this.asking ? this.confirmPanel(o) : v_flex().id("fd-list").min_h(0).flex_1().gap(GAP).overflow_hidden()
+        this.statsMode ? this.statsPanel(o, now) : this.asking ? this.confirmPanel(o) : this.single ? this.singleCard(o, preview ?? sel, now) : v_flex().id("fd-list").min_h(0).flex_1().gap(GAP).overflow_hidden()
           // The list fills what the panel leaves it; its height is how far the choice may sit.
           .on_size_change((size, cx) => {
             const room = size.height / (Number(settings()?.zoom) || 1);
@@ -1400,6 +1733,6 @@ export default class Feed extends View {
           .when(!sorted.length, (el) => el.child(div().px(13).py(10).text_color(o.dim).child(this.filter ? "No agent matches." : "No agents yet.")))
           .children(items),
       )
-      .child(div().flex_none().truncate().text_size(11.5).text_color(o.dim).child(sel?.reason ? `${sel.reason}   ·   ${hints}` : hints));
+      .when(!this.statsMode, (el) => el.child(div().flex_none().truncate().text_size(11.5).text_color(o.dim).child(sel?.reason ? `${sel.reason}   ·   ${hints}` : hints)));
   }
 }

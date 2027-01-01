@@ -8,6 +8,8 @@
   },
   "mod:feed": {
     "tab": "feed.group",
+    "alt-down": "feed.next",
+    "alt-up": "feed.prev",
     "ctrl-s": "feed.sort",
     "alt-g": "feed.cycle-group",
     "alt-s": "feed.here",
