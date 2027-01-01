@@ -167,7 +167,9 @@ A popup (70% x 80%, near the top), dark, one column, generous spacing.
   git dir other than the common one means a linked worktree, named by its
   toplevel folder. Asked once per folder.
 - Polling runs only while the popup is open: every 5 s, 8 agents at a time,
-  drawing what is cached first and again when something changed.
+  drawing what is cached first and again when something changed. A round reads only
+  the agents that are due: status, title, branch or labels changed in the last 12 s
+  (the app knows these without a call), working and in view, or not read for 60 s.
 
 ## Page mode
 
